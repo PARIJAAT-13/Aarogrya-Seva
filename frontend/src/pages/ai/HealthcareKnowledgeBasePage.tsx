@@ -1,41 +1,60 @@
 import React, { useState, useEffect } from 'react';
 import {
-  BookOpenCheck,
+  BookOpen,
   Search,
   Plus,
   Edit2,
   Trash2,
-  ExternalLink,
   ShieldCheck,
   X,
   RefreshCw,
-  Globe,
-  Tag,
-  CheckCircle2,
-  AlertCircle,
-  Clock,
+  ArrowLeft,
+  ArrowRight,
+  Info,
+  BookmarkCheck,
+  BookmarkPlus,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { KnowledgeBaseArticle } from '../../types';
+import { normalizeAppLanguage, UI_COPY } from '../../utils/uiText';
+import {
+  getSavedArticles,
+  saveArticleOffline,
+  removeSavedArticle,
+} from '../../utils/offlineStore';
+import { SpeakButton } from '../../components/SpeakGuide';
+
+type FriendlyCategory = 'All Topics' | 'Common Illnesses' | 'Prevention' | 'Nutrition';
+
+const CATEGORY_MAP: Record<FriendlyCategory, string[]> = {
+  'All Topics': [],
+  'Common Illnesses': ['Chronic Conditions', 'Infectious Diseases'],
+  Prevention: ['Preventive Care', 'Maternal & Child Health', 'First Aid'],
+  Nutrition: ['Nutrition & Sanitation'],
+};
 
 export const HealthcareKnowledgeBasePage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, selectedLanguage, isOnline } = useAuth();
+  const appLang = normalizeAppLanguage(selectedLanguage);
+  const disclaimerText = UI_COPY[appLang].disclaimer;
   const isAdmin = user?.role === 'admin';
 
   const [articles, setArticles] = useState<KnowledgeBaseArticle[]>([]);
+  const [savedIds, setSavedIds] = useState<Set<number>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [language, setLanguage] = useState<'English' | 'Hindi' | 'Telugu'>('English');
+  const [selectedCategory, setSelectedCategory] = useState<FriendlyCategory>('All Topics');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Article reading modal
   const [readingArticle, setReadingArticle] = useState<KnowledgeBaseArticle | null>(null);
+  const [translatedGuide, setTranslatedGuide] = useState<{ lang: string; text: string; status: string } | null>(null);
+  const [isTranslatingGuide, setIsTranslatingGuide] = useState(false);
 
-  // Admin Create/Edit Modal state
+  // Admin modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingArticle, setEditingArticle] = useState<KnowledgeBaseArticle | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     title_en: '',
     title_hi: '',
@@ -48,39 +67,84 @@ export const HealthcareKnowledgeBasePage: React.FC = () => {
     content_en: '',
     content_hi: '',
     content_te: '',
-    reference_source: 'Ministry of Health and Family Welfare (MoHFW) / WHO Guidelines',
+    reference_source: 'Ministry of Health and Family Welfare (MoHFW)',
   });
-  const [submitting, setSubmitting] = useState(false);
 
-  const categories = [
-    'All',
-    'Chronic Conditions',
-    'Maternal & Child Health',
-    'Preventive Care',
-    'Infectious Diseases',
-    'Nutrition & Sanitation',
-    'First Aid',
+  const categories: FriendlyCategory[] = [
+    'All Topics',
+    'Common Illnesses',
+    'Prevention',
+    'Nutrition',
   ];
+
+  const loadSavedOfflineState = async () => {
+    const saved = await getSavedArticles();
+    setSavedIds(new Set(saved.map((s) => s.id)));
+  };
 
   useEffect(() => {
     fetchArticles();
-  }, [searchQuery, selectedCategory]);
+  }, [searchQuery, isOnline]);
 
   const fetchArticles = async () => {
     try {
       setLoading(true);
       setError(null);
-      const params: any = {};
+      await loadSavedOfflineState();
+      if (!isOnline) {
+        const offlineList = await getSavedArticles();
+        setArticles(
+          offlineList.map((a) => ({
+            id: a.id,
+            title_en: a.title_en,
+            title_hi: a.title_hi || null,
+            title_te: a.title_te || null,
+            category: a.category,
+            content_en: a.content_en,
+            content_hi: a.content_hi || null,
+            content_te: a.content_te || null,
+            reference_source: 'Saved Offline on Device',
+            is_verified: true,
+            created_at: a.saved_at,
+            updated_at: a.saved_at,
+          }))
+        );
+        return;
+      }
+      const params: Record<string, any> = {};
       if (searchQuery.trim()) params.query = searchQuery.trim();
-      if (selectedCategory !== 'All') params.category = selectedCategory;
       const data = await api.listKnowledgeBase(params);
-      setArticles(data);
+      setArticles(data || []);
     } catch (err: any) {
-      setError(err?.message || 'Failed to load knowledge base articles');
+      setError(err?.message || 'Could not load health information guides.');
     } finally {
       setLoading(false);
     }
   };
+
+  const handleToggleSaveOffline = async (art: KnowledgeBaseArticle) => {
+    if (savedIds.has(art.id)) {
+      await removeSavedArticle(art.id);
+    } else {
+      await saveArticleOffline({
+        id: art.id,
+        title_en: art.title_en,
+        title_hi: art.title_hi || undefined,
+        title_te: art.title_te || undefined,
+        category: art.category,
+        content_en: art.content_en,
+        content_hi: art.content_hi || undefined,
+        content_te: art.content_te || undefined,
+      });
+    }
+    await loadSavedOfflineState();
+  };
+
+  const filteredArticles = articles.filter((art) => {
+    if (selectedCategory === 'All Topics') return true;
+    const mapped = CATEGORY_MAP[selectedCategory];
+    return mapped.includes(art.category);
+  });
 
   const handleOpenCreate = () => {
     setEditingArticle(null);
@@ -96,7 +160,7 @@ export const HealthcareKnowledgeBasePage: React.FC = () => {
       content_en: '',
       content_hi: '',
       content_te: '',
-      reference_source: 'Ministry of Health and Family Welfare (MoHFW) / WHO Guidelines',
+      reference_source: 'Ministry of Health and Family Welfare (MoHFW)',
     });
     setIsModalOpen(true);
   };
@@ -121,12 +185,12 @@ export const HealthcareKnowledgeBasePage: React.FC = () => {
   };
 
   const handleDelete = async (id: number) => {
-    if (!window.confirm('Are you sure you want to delete this knowledge base article?')) return;
+    if (!window.confirm('Delete this health guide?')) return;
     try {
       await api.deleteKnowledgeBaseArticle(id);
       fetchArticles();
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete article');
+      alert(err?.message || 'Failed to delete guide');
     }
   };
 
@@ -147,382 +211,446 @@ export const HealthcareKnowledgeBasePage: React.FC = () => {
       setIsModalOpen(false);
       fetchArticles();
     } catch (err: any) {
-      alert(err?.message || 'Failed to save knowledge base article');
+      alert(err?.message || 'Failed to save health guide');
     } finally {
       setSubmitting(false);
     }
   };
 
+  // Dedicated Clean Article Reading View
+  if (readingArticle) {
+    const hasNativeStored =
+      appLang === 'English' ||
+      (appLang === 'Hindi' && Boolean(readingArticle.content_hi)) ||
+      (appLang === 'Telugu' && Boolean(readingArticle.content_te));
+
+    const title =
+      appLang === 'Hindi' && readingArticle.title_hi
+        ? readingArticle.title_hi
+        : appLang === 'Telugu' && readingArticle.title_te
+        ? readingArticle.title_te
+        : readingArticle.title_en;
+
+    const rawContent =
+      appLang === 'Hindi' && readingArticle.content_hi
+        ? readingArticle.content_hi
+        : appLang === 'Telugu' && readingArticle.content_te
+        ? readingArticle.content_te
+        : readingArticle.content_en;
+
+    const showingTranslated =
+      translatedGuide && translatedGuide.lang === appLang && translatedGuide.status !== 'Translation Unavailable';
+    const displayContent = showingTranslated ? translatedGuide.text : rawContent;
+
+    const handleTranslateGuide = async () => {
+      if (!isOnline) {
+        setTranslatedGuide({
+          lang: appLang,
+          text: rawContent,
+          status: 'Translation Unavailable',
+        });
+        return;
+      }
+      setIsTranslatingGuide(true);
+      try {
+        const res = await api.translateMedicalText({
+          text: `${readingArticle.title_en}\n\n${readingArticle.content_en}`,
+          target_language: appLang,
+          source_language: 'English',
+        });
+        setTranslatedGuide({
+          lang: appLang,
+          text: res.translated_text,
+          status: res.status || 'Completed',
+        });
+      } catch {
+        setTranslatedGuide({
+          lang: appLang,
+          text: rawContent,
+          status: 'Translation Unavailable',
+        });
+      } finally {
+        setIsTranslatingGuide(false);
+      }
+    };
+
+    return (
+      <div className="space-y-6 max-w-3xl mx-auto">
+        <button
+          type="button"
+          onClick={() => {
+            setReadingArticle(null);
+            setTranslatedGuide(null);
+          }}
+          className="min-h-12 inline-flex items-center gap-2 px-4 py-2 text-base font-semibold text-[#004526] bg-white hover:bg-[#EAF3E9] border border-[#C0C9BF] rounded-xl cursor-pointer"
+        >
+          <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+          <span>Back to Health Information</span>
+        </button>
+
+        <article className="bg-white border border-[#C0C9BF] rounded-2xl p-6 sm:p-8 space-y-6">
+          <div className="space-y-3 pb-5 border-b border-[#C0C9BF]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-3.5 py-1 rounded-full text-sm font-semibold bg-[#EAF3E9] text-[#09522F] border border-[#C0C9BF] inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                <span>Trusted Guide</span>
+              </span>
+              <span className="px-3.5 py-1 rounded-full text-sm font-medium bg-[#F8FAF4] text-[#47524B] border border-[#C0C9BF]">
+                {readingArticle.category}
+              </span>
+            </div>
+
+            <h1 className="text-2xl sm:text-3xl font-heading text-[#18201B] leading-snug">
+              {title}
+            </h1>
+
+            {!hasNativeStored && !showingTranslated && (
+              <div className="rounded-xl bg-[#FFEDE6] border border-[#FDAB84] p-3 text-sm text-[#542105] flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {translatedGuide?.status === 'Translation Unavailable'
+                    ? `Live translation to ${appLang} is currently unavailable. Showing original English guide.`
+                    : `Stored guide is in English. Tap below to translate into ${appLang}.`}
+                </span>
+                {isOnline && (
+                  <button
+                    type="button"
+                    onClick={handleTranslateGuide}
+                    disabled={isTranslatingGuide}
+                    className="min-h-12 px-4 py-1.5 rounded-xl bg-[#C85A32] hover:bg-[#B04A24] text-white font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {isTranslatingGuide ? 'Translating...' : `Translate to ${appLang}`}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2 pt-2">
+              <SpeakButton
+                text={`${title}. ${displayContent}`}
+                language={showingTranslated || hasNativeStored ? appLang : 'English'}
+                label="Listen to Guide"
+              />
+              <button
+                type="button"
+                onClick={() => handleToggleSaveOffline(readingArticle)}
+                className={`min-h-12 px-4 py-2 rounded-xl border text-base font-semibold inline-flex items-center gap-2 cursor-pointer ${
+                  savedIds.has(readingArticle.id)
+                    ? 'bg-[#EAF3E9] text-[#09522F] border-[#004526]'
+                    : 'bg-[#F8FAF4] text-[#18201B] border-[#C0C9BF] hover:bg-[#EAF3E9]'
+                }`}
+              >
+                {savedIds.has(readingArticle.id) ? (
+                  <>
+                    <BookmarkCheck className="w-4 h-4" aria-hidden="true" />
+                    <span>Saved Offline (Remove)</span>
+                  </>
+                ) : (
+                  <>
+                    <BookmarkPlus className="w-4 h-4 text-[#004526]" aria-hidden="true" />
+                    <span>Save for Offline Reading</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="text-lg leading-[1.8] text-[#18201B] whitespace-pre-wrap">
+            {displayContent}
+          </div>
+
+          <div className="pt-5 border-t border-[#C0C9BF] space-y-4">
+            <p className="text-sm text-[#47524B]">
+              Source: <strong>{readingArticle.reference_source}</strong>
+            </p>
+            <div className="p-4 bg-[#FFEDE6] border border-[#FDAB84] rounded-2xl flex items-start gap-3 text-base text-[#542105]">
+              <Info className="w-5 h-5 text-[#703719] shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{disclaimerText}</span>
+            </div>
+          </div>
+        </article>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold text-obsidian">Multilingual Healthcare Knowledge Base</h1>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 font-semibold border border-blue-200">
-              MoHFW & WHO Verified
-            </span>
-          </div>
-          <p className="text-xs sm:text-sm text-muted-grey mt-0.5">
-            Verified medical encyclopedia, disease awareness, chronic condition protocols, and preventive guides in 3 languages.
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-2xl sm:text-3xl font-heading text-[#18201B]">
+            Health Information
+          </h1>
+          <p className="text-base text-[#47524B]">
+            Simple, trusted health guides written for everyday understanding.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          {/* Language Switcher */}
-          <div className="inline-flex rounded-lg border border-lavender-200 p-0.5 bg-porcelain">
-            {(['English', 'Hindi', 'Telugu'] as const).map((lang) => (
-              <button
-                key={lang}
-                type="button"
-                onClick={() => setLanguage(lang)}
-                className={`px-3 py-1 text-xs font-semibold rounded-md transition-all ${
-                  language === lang
-                    ? 'bg-plum text-white shadow-sm'
-                    : 'text-muted-grey hover:text-obsidian'
-                }`}
-              >
-                {lang === 'Hindi' ? 'हिन्दी' : lang === 'Telugu' ? 'తెలుగు' : 'English'}
-              </button>
-            ))}
-          </div>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={handleOpenCreate}
+            className="min-h-12 inline-flex items-center gap-2 px-5 py-2.5 bg-[#004526] hover:bg-[#1B5E3A] text-white text-base font-semibold rounded-xl cursor-pointer shrink-0"
+          >
+            <Plus className="w-5 h-5" aria-hidden="true" />
+            <span>Add Guide</span>
+          </button>
+        )}
+      </header>
 
-          {isAdmin && (
-            <button
-              onClick={handleOpenCreate}
-              className="flex items-center gap-1.5 px-4 py-2 bg-orchid hover:bg-orchid-hover text-white text-xs font-semibold rounded-lg shadow-sm transition-all"
-            >
-              <Plus className="w-4 h-4" />
-              Add Article
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Search and Filters Bar */}
-      <div className="bg-white rounded-xl border border-lavender-200 p-4 shadow-sm space-y-3">
+      {/* Search & Category Pills */}
+      <section className="bg-white border border-[#C0C9BF] rounded-2xl p-5 space-y-4">
         <div className="relative">
-          <Search className="w-4 h-4 text-muted-grey absolute left-3 top-2.5" />
+          <Search className="w-5 h-5 text-[#47524B] absolute left-4 top-1/2 -translate-y-1/2" aria-hidden="true" />
+          <label htmlFor="health-info-search" className="sr-only">
+            Search health information topics
+          </label>
           <input
+            id="health-info-search"
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search articles by topic, keyword, or disease (e.g. hypertension, diabetes, antenatal, malaria)..."
-            className="w-full text-xs pl-9 pr-4 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid text-obsidian"
+            placeholder="Search health topics (for example: blood pressure, sugar, nutrition)..."
+            className="w-full min-h-12 pl-12 pr-4 py-3 text-base bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
           />
         </div>
 
-        {/* Category Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-all ${
-                selectedCategory === cat
-                  ? 'bg-plum text-white shadow-sm'
-                  : 'bg-porcelain text-muted-grey hover:text-obsidian border border-lavender-200'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Health guide categories">
+          {categories.map((cat) => {
+            const active = selectedCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                aria-pressed={active}
+                className={`min-h-12 px-4 py-2 rounded-full text-base font-semibold border cursor-pointer ${
+                  active
+                    ? 'bg-[#004526] text-white border-[#004526]'
+                    : 'bg-[#F8FAF4] text-[#18201B] border-[#C0C9BF] hover:bg-[#EAF3E9]'
+                }`}
+              >
+                {cat}
+              </button>
+            );
+          })}
         </div>
-      </div>
+      </section>
 
-      {/* Articles Grid */}
-      {loading ? (
-        <div className="py-12 text-center text-xs text-muted-grey">
-          <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-orchid" />
-          Loading knowledge base articles...
+      {error && (
+        <div role="alert" className="p-4 bg-[#FFDAD6] border border-[#BA1A1A] rounded-2xl text-base text-[#18201B]">
+          {error}
         </div>
-      ) : articles.length === 0 ? (
-        <div className="bg-white rounded-xl border border-lavender-200 p-8 text-center text-muted-grey space-y-2">
-          <BookOpenCheck className="w-8 h-8 mx-auto text-lavender-300" />
-          <p className="text-sm font-semibold text-obsidian">No articles found</p>
-          <p className="text-xs">Try adjusting your search terms or selecting another category.</p>
+      )}
+
+      {/* Readable Article Cards */}
+      {loading ? (
+        <div className="py-12 text-center text-base text-[#47524B] flex flex-col items-center gap-2">
+          <RefreshCw className="w-6 h-6 animate-spin text-[#004526]" aria-hidden="true" />
+          <span>Loading health guides...</span>
+        </div>
+      ) : filteredArticles.length === 0 ? (
+        <div className="bg-white border border-[#C0C9BF] rounded-2xl p-8 text-center space-y-2">
+          <BookOpen className="w-8 h-8 mx-auto text-[#004526]" aria-hidden="true" />
+          <p className="text-lg font-heading text-[#18201B]">No health guides matched your search</p>
+          <p className="text-base text-[#47524B]">Try another word or tap &ldquo;All Topics&rdquo;.</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {articles.map((article) => {
+          {filteredArticles.map((article) => {
             const title =
-              language === 'Hindi' && article.title_hi
+              appLang === 'Hindi' && article.title_hi
                 ? article.title_hi
-                : language === 'Telugu' && article.title_te
+                : appLang === 'Telugu' && article.title_te
                 ? article.title_te
                 : article.title_en;
 
             const summary =
-              language === 'Hindi' && article.summary_hi
+              appLang === 'Hindi' && article.summary_hi
                 ? article.summary_hi
-                : language === 'Telugu' && article.summary_te
+                : appLang === 'Telugu' && article.summary_te
                 ? article.summary_te
-                : article.summary_en || article.content_en.slice(0, 160) + '...';
+                : article.summary_en || article.content_en.slice(0, 150) + '...';
 
             return (
-              <div
+              <article
                 key={article.id}
-                className="bg-white rounded-xl border border-lavender-200/80 hover:border-orchid/60 p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
+                className="bg-white border border-[#C0C9BF] rounded-2xl p-6 flex flex-col justify-between gap-4"
               >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-porcelain text-plum border border-lavender-200">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="px-3 py-0.5 rounded-full text-sm font-medium bg-[#F8FAF4] text-[#47524B] border border-[#C0C9BF]">
                       {article.category}
                     </span>
-                    <span className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      Verified
+                    <span className="inline-flex items-center gap-1 px-3 py-0.5 rounded-full text-sm font-semibold bg-[#EAF3E9] text-[#09522F] border border-[#C0C9BF]">
+                      <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                      <span>Verified</span>
                     </span>
                   </div>
 
-                  <h3
-                    onClick={() => setReadingArticle(article)}
-                    className="text-sm font-bold text-obsidian hover:text-orchid-600 transition-colors cursor-pointer line-clamp-2 mb-2"
-                  >
+                  <h2 className="text-xl font-heading text-[#18201B] leading-snug">
                     {title}
-                  </h3>
+                  </h2>
 
-                  <p className="text-xs text-muted-grey leading-relaxed line-clamp-3 mb-3">
+                  <p className="text-base text-[#47524B] leading-relaxed line-clamp-3">
                     {summary}
                   </p>
+                </div>
 
-                  {article.tags && (
-                    <div className="flex flex-wrap gap-1 mb-3">
-                      {article.tags.split(',').map((tag, i) => (
-                        <span key={i} className="text-[10px] text-plum/70 bg-lavender-50 px-2 py-0.5 rounded">
-                          #{tag.trim()}
-                        </span>
-                      ))}
+                <div className="pt-3 border-t border-[#C0C9BF]/70 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReadingArticle(article)}
+                    className="min-h-12 inline-flex items-center gap-2 px-4 py-2 text-base font-semibold text-white bg-[#004526] hover:bg-[#1B5E3A] rounded-xl cursor-pointer"
+                  >
+                    <span>Read Guide</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSaveOffline(article)}
+                    aria-label={savedIds.has(article.id) ? 'Remove from offline storage' : 'Save guide for offline reading'}
+                    className={`min-h-12 px-3 py-2 rounded-xl border text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                      savedIds.has(article.id)
+                        ? 'bg-[#EAF3E9] text-[#09522F] border-[#004526]'
+                        : 'bg-[#F8FAF4] text-[#18201B] border-[#C0C9BF] hover:bg-[#EAF3E9]'
+                    }`}
+                  >
+                    {savedIds.has(article.id) ? (
+                      <>
+                        <BookmarkCheck className="w-4 h-4" aria-hidden="true" />
+                        <span>Saved</span>
+                      </>
+                    ) : (
+                      <>
+                        <BookmarkPlus className="w-4 h-4 text-[#004526]" aria-hidden="true" />
+                        <span>Offline</span>
+                      </>
+                    )}
+                  </button>
+
+                  {isAdmin && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEdit(article)}
+                        className="min-h-12 px-3 inline-flex items-center gap-1 text-sm font-medium text-[#18201B] bg-[#F8FAF4] hover:bg-[#EAF3E9] border border-[#C0C9BF] rounded-xl cursor-pointer"
+                      >
+                        <Edit2 className="w-4 h-4" aria-hidden="true" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(article.id)}
+                        className="min-h-12 px-3 inline-flex items-center gap-1 text-sm font-medium text-[#BA1A1A] bg-white hover:bg-[#FFDAD6] border border-[#C0C9BF] rounded-xl cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        <span>Delete</span>
+                      </button>
                     </div>
                   )}
                 </div>
-
-                <div className="pt-3 border-t border-lavender-100 flex items-center justify-between">
-                  <span className="text-[10px] text-muted-grey truncate max-w-[150px]">
-                    {article.reference_source}
-                  </span>
-
-                  <div className="flex items-center gap-2">
-                    {isAdmin && (
-                      <>
-                        <button
-                          onClick={() => handleOpenEdit(article)}
-                          className="p-1 text-muted-grey hover:text-plum transition-colors"
-                          title="Edit"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(article.id)}
-                          className="p-1 text-muted-grey hover:text-rose-600 transition-colors"
-                          title="Delete"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    )}
-                    <button
-                      onClick={() => setReadingArticle(article)}
-                      className="text-xs font-semibold text-orchid hover:underline"
-                    >
-                      Read Guide →
-                    </button>
-                  </div>
-                </div>
-              </div>
+              </article>
             );
           })}
         </div>
       )}
 
-      {/* Article Reader Modal */}
-      {readingArticle && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-obsidian/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-lavender-200 p-6 space-y-5">
-            <div className="flex items-start justify-between pb-3 border-b border-lavender-100">
-              <div>
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-lavender-100 text-plum border border-lavender-200 mb-2 inline-block">
-                  {readingArticle.category}
-                </span>
-                <h2 className="text-xl font-bold text-obsidian">
-                  {language === 'Hindi' && readingArticle.title_hi
-                    ? readingArticle.title_hi
-                    : language === 'Telugu' && readingArticle.title_te
-                    ? readingArticle.title_te
-                    : readingArticle.title_en}
-                </h2>
-              </div>
-              <button
-                onClick={() => setReadingArticle(null)}
-                className="p-1.5 rounded-lg text-muted-grey hover:text-obsidian hover:bg-porcelain transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="prose prose-sm max-w-none text-xs text-obsidian leading-relaxed whitespace-pre-wrap font-sans">
-              {language === 'Hindi' && readingArticle.content_hi
-                ? readingArticle.content_hi
-                : language === 'Telugu' && readingArticle.content_te
-                ? readingArticle.content_te
-                : readingArticle.content_en}
-            </div>
-
-            <div className="pt-3 border-t border-lavender-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-grey">
-              <span>Source Citation: <strong>{readingArticle.reference_source}</strong></span>
-              <button
-                onClick={() => setReadingArticle(null)}
-                className="w-full sm:w-auto px-5 py-2 bg-plum hover:bg-plum-light text-white font-semibold rounded-lg transition-colors"
-              >
-                Close Article
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Admin Add/Edit Modal */}
+      {/* Admin Create/Edit Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-obsidian/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-lavender-200 p-6 space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-lavender-100">
-              <h2 className="text-base font-bold text-obsidian">
-                {editingArticle ? 'Edit Knowledge Base Article' : 'Create Knowledge Base Article'}
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#18201B]/50"
+        >
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto border border-[#C0C9BF] p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[#C0C9BF]">
+              <h2 className="text-xl font-heading text-[#18201B]">
+                {editingArticle ? 'Edit Health Guide' : 'Add Health Guide'}
               </h2>
               <button
+                type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="p-1 rounded-lg text-muted-grey hover:text-obsidian hover:bg-porcelain transition-colors"
+                className="min-h-12 px-3 inline-flex items-center gap-1.5 text-base font-medium border border-[#C0C9BF] rounded-xl hover:bg-[#EAF3E9] cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5" aria-hidden="true" />
+                <span>Close</span>
               </button>
             </div>
 
-            <form onSubmit={handleSaveArticle} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveArticle} className="space-y-4 text-base">
               <div>
-                <label className="block font-semibold text-obsidian mb-1">Title (English) *</label>
+                <label className="block font-semibold text-[#18201B] mb-1">Title (English) *</label>
                 <input
                   type="text"
                   required
                   value={formData.title_en}
                   onChange={(e) => setFormData({ ...formData, title_en: e.target.value })}
-                  className="w-full px-3 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid"
-                  placeholder="e.g. Hypertension Diet and Medication Protocol"
+                  className="w-full min-h-12 px-3.5 py-2 border border-[#C0C9BF] rounded-xl bg-[#F8FAF4]"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-obsidian mb-1">Title (Hindi)</label>
+                  <label className="block font-semibold text-[#18201B] mb-1">Title (Hindi)</label>
                   <input
                     type="text"
                     value={formData.title_hi}
                     onChange={(e) => setFormData({ ...formData, title_hi: e.target.value })}
-                    className="w-full px-3 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid"
-                    placeholder="शीर्षक (हिन्दी)"
+                    className="w-full min-h-12 px-3.5 py-2 border border-[#C0C9BF] rounded-xl bg-[#F8FAF4]"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-obsidian mb-1">Title (Telugu)</label>
+                  <label className="block font-semibold text-[#18201B] mb-1">Title (Telugu)</label>
                   <input
                     type="text"
                     value={formData.title_te}
                     onChange={(e) => setFormData({ ...formData, title_te: e.target.value })}
-                    className="w-full px-3 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid"
-                    placeholder="శీర్షిక (తెలుగు)"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-obsidian mb-1">Category *</label>
-                  <select
-                    value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                    className="w-full px-3 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid"
-                  >
-                    <option value="Chronic Conditions">Chronic Conditions</option>
-                    <option value="Maternal & Child Health">Maternal & Child Health</option>
-                    <option value="Preventive Care">Preventive Care</option>
-                    <option value="Infectious Diseases">Infectious Diseases</option>
-                    <option value="Nutrition & Sanitation">Nutrition & Sanitation</option>
-                    <option value="First Aid">First Aid</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-obsidian mb-1">Tags (comma separated)</label>
-                  <input
-                    type="text"
-                    value={formData.tags}
-                    onChange={(e) => setFormData({ ...formData, tags: e.target.value })}
-                    className="w-full px-3 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid"
-                    placeholder="e.g. bp, diet, exercise"
+                    className="w-full min-h-12 px-3.5 py-2 border border-[#C0C9BF] rounded-xl bg-[#F8FAF4]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block font-semibold text-obsidian mb-1">Article Content (English) *</label>
+                <label className="block font-semibold text-[#18201B] mb-1">Category</label>
+                <select
+                  value={formData.category}
+                  onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                  className="w-full min-h-12 px-3.5 py-2 border border-[#C0C9BF] rounded-xl bg-[#F8FAF4]"
+                >
+                  <option value="Chronic Conditions">Chronic Conditions</option>
+                  <option value="Infectious Diseases">Infectious Diseases</option>
+                  <option value="Preventive Care">Preventive Care</option>
+                  <option value="Maternal & Child Health">Maternal &amp; Child Health</option>
+                  <option value="Nutrition & Sanitation">Nutrition &amp; Sanitation</option>
+                  <option value="First Aid">First Aid</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Guide Content (English) *</label>
                 <textarea
                   required
                   rows={4}
                   value={formData.content_en}
                   onChange={(e) => setFormData({ ...formData, content_en: e.target.value })}
-                  className="w-full px-3 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid font-mono"
-                  placeholder="Comprehensive clinical guidance, instructions, and preventive protocols..."
+                  className="w-full p-3.5 border border-[#C0C9BF] rounded-xl bg-[#F8FAF4]"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-obsidian mb-1">Content (Hindi)</label>
-                  <textarea
-                    rows={3}
-                    value={formData.content_hi}
-                    onChange={(e) => setFormData({ ...formData, content_hi: e.target.value })}
-                    className="w-full px-3 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid font-mono"
-                    placeholder="लेख की सामग्री (हिन्दी)..."
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-obsidian mb-1">Content (Telugu)</label>
-                  <textarea
-                    rows={3}
-                    value={formData.content_te}
-                    onChange={(e) => setFormData({ ...formData, content_te: e.target.value })}
-                    className="w-full px-3 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid font-mono"
-                    placeholder="వ్యాస సమాచారం (తెలుగు)..."
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-obsidian mb-1">Verified Reference Source *</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.reference_source}
-                  onChange={(e) => setFormData({ ...formData, reference_source: e.target.value })}
-                  className="w-full px-3 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid"
-                  placeholder="e.g. Ministry of Health & Family Welfare / WHO Guidelines"
-                />
-              </div>
-
-              <div className="pt-2 flex justify-end gap-2 border-t border-lavender-100">
+              <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 border border-lavender-200 text-muted-grey hover:text-obsidian rounded-lg font-medium"
+                  className="min-h-12 px-4 py-2 border border-[#C0C9BF] rounded-xl font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 bg-orchid hover:bg-orchid-hover text-white font-semibold rounded-lg shadow-sm disabled:opacity-50"
+                  className="min-h-12 px-5 py-2 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl cursor-pointer disabled:opacity-50"
                 >
-                  {submitting ? 'Saving...' : editingArticle ? 'Update Article' : 'Publish Article'}
+                  {submitting ? 'Saving...' : editingArticle ? 'Save Changes' : 'Publish Guide'}
                 </button>
               </div>
             </form>

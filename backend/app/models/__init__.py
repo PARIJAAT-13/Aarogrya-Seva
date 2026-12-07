@@ -8,10 +8,22 @@ from app.models.content import HealthcareContent
 from app.models.activity import ActivityLog
 from app.models.ai_engine import (
     TranslationHistory,
+    SimplificationHistory,
     ExtractedMedicalEntity,
     SymptomInformation,
     HealthcareKnowledgeBase,
     MedicalTerminology,
+)
+from app.models.milestone3 import (
+    FamilyMember,
+    WorkerPatientAssignment,
+    WorkerFollowUpNote,
+    SevakConversation,
+    SevakMessage,
+    MedicationReminder,
+    MedicationReminderLog,
+    AppointmentReminder,
+    LocalHealthResource,
 )
 
 __all__ = [
@@ -29,9 +41,18 @@ __all__ = [
     "HealthcareContent",
     "ActivityLog",
     "TranslationHistory",
+    "SimplificationHistory",
     "ExtractedMedicalEntity",
     "SymptomInformation",
     "HealthcareKnowledgeBase",
     "MedicalTerminology",
+    "FamilyMember",
+    "WorkerPatientAssignment",
+    "WorkerFollowUpNote",
+    "SevakConversation",
+    "SevakMessage",
+    "MedicationReminder",
+    "MedicationReminderLog",
+    "AppointmentReminder",
+    "LocalHealthResource",
 ]
-

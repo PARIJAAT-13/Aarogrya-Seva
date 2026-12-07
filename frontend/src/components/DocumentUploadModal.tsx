@@ -19,7 +19,7 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
   patients = [],
   preselectedPatientId,
 }) => {
-  const { user } = useAuth();
+  const { user, activeFamilyMember } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [file, setFile] = useState<File | null>(null);
@@ -110,6 +110,9 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
       formData.append('description', description.trim());
     }
     formData.append('patient_id', String(targetPatient));
+    if (activeFamilyMember?.id) {
+      formData.append('family_member_id', String(activeFamilyMember.id));
+    }
 
     try {
       const progressTimer = setInterval(() => {
@@ -134,7 +137,7 @@ export const DocumentUploadModal: React.FC<DocumentUploadModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#171923]/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#171923]/60">
       <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-soft-lg border border-[#E9DDF8]">
         <div className="flex items-center justify-between pb-4 border-b border-[#E9DDF8]">
           <div>

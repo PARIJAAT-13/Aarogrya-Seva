@@ -1,20 +1,23 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { UserSummary, UserRole } from '../types';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { FamilyMember, UserSummary, UserRole } from '../types';
 import { api, setToken, removeToken, getToken } from '../services/api';
 
 export interface LanguageOption {
   code: string;
   name: string;
   native: string;
+  bcp47: string;
 }
 
 export const SUPPORTED_LANGUAGES: LanguageOption[] = [
-  { code: 'English', name: 'English', native: 'English' },
-  { code: 'Hindi', name: 'Hindi', native: 'हिन्दी' },
-  { code: 'Telugu', name: 'Telugu', native: 'తెలుగు' },
-  { code: 'Tamil', name: 'Tamil', native: 'தமிழ்' },
-  { code: 'Kannada', name: 'Kannada', native: 'ಕನ್ನಡ' },
-  { code: 'Bengali', name: 'Bengali', native: 'বাংলা' },
+  { code: 'English', name: 'English', native: 'English', bcp47: 'en-IN' },
+  { code: 'Hindi', name: 'Hindi', native: 'हिन्दी', bcp47: 'hi-IN' },
+  { code: 'Telugu', name: 'Telugu', native: 'తెలుగు', bcp47: 'te-IN' },
+  { code: 'Marathi', name: 'Marathi', native: 'मराठी', bcp47: 'mr-IN' },
+  { code: 'Gujarati', name: 'Gujarati', native: 'ગુજરાતી', bcp47: 'gu-IN' },
+  { code: 'Bengali', name: 'Bengali', native: 'বাংলা', bcp47: 'bn-IN' },
+  { code: 'Tamil', name: 'Tamil', native: 'தமிழ்', bcp47: 'ta-IN' },
+  { code: 'Kannada', name: 'Kannada', native: 'ಕನ್ನಡ', bcp47: 'kn-IN' },
 ];
 
 interface AuthContextType {
@@ -22,9 +25,16 @@ interface AuthContextType {
   token: string | null;
   isLoading: boolean;
   selectedLanguage: string;
+  simpleMode: boolean;
+  isOnline: boolean;
+  familyMembers: FamilyMember[];
+  activeFamilyMember: FamilyMember | null;
+  setActiveFamilyMember: (member: FamilyMember | null) => void;
+  refreshFamilyMembers: () => Promise<void>;
   setLanguage: (lang: string) => Promise<void>;
+  toggleSimpleMode: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
-  demoLogin: (role: UserRole) => Promise<void>;
+  demoLogin: (role: UserRole | 'asha_worker') => Promise<void>;
   registerPatient: (data: any) => Promise<void>;
   registerWorker: (data: any) => Promise<void>;
   logout: () => void;
@@ -43,6 +53,73 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [selectedLanguage, setSelectedLanguage] = useState<string>(() => {
     return localStorage.getItem('aarogya_lang') || 'English';
   });
+  const [simpleMode, setSimpleMode] = useState<boolean>(() => {
+    return localStorage.getItem('aarogya_simple_mode') === 'true';
+  });
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
+  const [activeFamilyMember, setActiveFamilyMemberState] = useState<FamilyMember | null>(() => {
+    const raw = localStorage.getItem('aarogya_active_family_member');
+    return raw ? JSON.parse(raw) : null;
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('simple-mode', simpleMode);
+    localStorage.setItem('aarogya_simple_mode', String(simpleMode));
+  }, [simpleMode]);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const setActiveFamilyMember = (member: FamilyMember | null) => {
+    setActiveFamilyMemberState(member);
+    if (member) {
+      localStorage.setItem('aarogya_active_family_member', JSON.stringify(member));
+    } else {
+      localStorage.removeItem('aarogya_active_family_member');
+    }
+  };
+
+  const refreshFamilyMembers = useCallback(async () => {
+    if (!getToken()) {
+      setFamilyMembers([]);
+      return;
+    }
+    try {
+      const list = await api.listFamilyMembers(false);
+      setFamilyMembers(list);
+      setActiveFamilyMemberState((prev) => {
+        if (!prev) return null;
+        const updated = list.find((m: FamilyMember) => m.id === prev.id) || null;
+        if (updated) {
+          localStorage.setItem('aarogya_active_family_member', JSON.stringify(updated));
+        } else {
+          localStorage.removeItem('aarogya_active_family_member');
+        }
+        return updated;
+      });
+    } catch {
+      // Fail quietly when offline
+    }
+  }, []);
+
+  const logout = useCallback(() => {
+    removeToken();
+    setTokenState(null);
+    setUser(null);
+    setFamilyMembers([]);
+    setActiveFamilyMember(null);
+  }, []);
 
   const refreshUser = async () => {
     if (!getToken()) {
@@ -58,8 +135,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSelectedLanguage(u.preferred_language);
         localStorage.setItem('aarogya_lang', u.preferred_language);
       }
+      if (typeof u.simple_mode === 'boolean') {
+        setSimpleMode(u.simple_mode);
+      }
+      await refreshFamilyMembers();
     } catch {
-      logout();
+      if (navigator.onLine) {
+        logout();
+      }
     } finally {
       setIsLoading(false);
     }
@@ -88,14 +171,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSelectedLanguage(res.user.preferred_language);
         localStorage.setItem('aarogya_lang', res.user.preferred_language);
       }
+      if (typeof res.user.simple_mode === 'boolean') {
+        setSimpleMode(res.user.simple_mode);
+      }
+      await refreshFamilyMembers();
     } finally {
       setIsLoading(false);
     }
   };
 
-  const demoLogin = async (role: UserRole) => {
+  const demoLogin = async (role: UserRole | 'asha_worker') => {
     if (role === 'admin') {
       await login('admin@ruralhealth.org', 'Admin@12345');
+    } else if (role === 'asha_worker') {
+      await login('sunita.devi@asha.in', 'Asha@12345');
     } else if (role === 'healthcare_worker') {
       await login('dr.rajesh@phc.in', 'Doctor@12345');
     } else {
@@ -115,6 +204,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSelectedLanguage(res.user.preferred_language);
         localStorage.setItem('aarogya_lang', res.user.preferred_language);
       }
+      await refreshFamilyMembers();
     } finally {
       setIsLoading(false);
     }
@@ -132,6 +222,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSelectedLanguage(res.user.preferred_language);
         localStorage.setItem('aarogya_lang', res.user.preferred_language);
       }
+      await refreshFamilyMembers();
     } finally {
       setIsLoading(false);
     }
@@ -143,18 +234,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (user) {
       try {
         await api.updateProfile({ preferred_language: lang });
-        setUser({ ...user, preferred_language: lang });
-        localStorage.setItem('aarogya_user', JSON.stringify({ ...user, preferred_language: lang }));
+        const updated = { ...user, preferred_language: lang };
+        setUser(updated);
+        localStorage.setItem('aarogya_user', JSON.stringify(updated));
       } catch (err) {
         console.error('Failed to persist language preference on backend:', err);
       }
     }
   };
 
-  const logout = () => {
-    removeToken();
-    setTokenState(null);
-    setUser(null);
+  const toggleSimpleMode = async () => {
+    const nextVal = !simpleMode;
+    setSimpleMode(nextVal);
+    if (user) {
+      try {
+        await api.updateProfile({ simple_mode: nextVal });
+        const updated = { ...user, simple_mode: nextVal };
+        setUser(updated);
+        localStorage.setItem('aarogya_user', JSON.stringify(updated));
+      } catch (err) {
+        console.error('Failed to persist simple mode preference:', err);
+      }
+    }
   };
 
   return (
@@ -164,7 +265,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         token,
         isLoading,
         selectedLanguage,
+        simpleMode,
+        isOnline,
+        familyMembers,
+        activeFamilyMember,
+        setActiveFamilyMember,
+        refreshFamilyMembers,
         setLanguage,
+        toggleSimpleMode,
         login,
         demoLogin,
         registerPatient,
@@ -185,4 +293,3 @@ export const useAuth = () => {
   }
   return context;
 };
-

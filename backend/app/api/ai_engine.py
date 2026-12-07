@@ -12,6 +12,7 @@ from app.models.document import MedicalDocument
 from app.models.patient import PatientProfile
 from app.models.ai_engine import (
     TranslationHistory,
+    SimplificationHistory,
     ExtractedMedicalEntity,
     SymptomInformation,
     HealthcareKnowledgeBase,
@@ -24,6 +25,8 @@ from app.schemas.ai_engine import (
     TranslationHistoryResponse,
     SimplificationRequest,
     SimplificationResponse,
+    SimplificationHistoryResponse,
+    SimplifiedTermItem,
     EntityExtractionRequest,
     EntityExtractionResponse,
     MedicationEntity,
@@ -49,6 +52,25 @@ from app.services.openai_service import OpenAIService
 from app.services.audit_service import log_activity
 
 router = APIRouter(prefix="/ai", tags=["AI Medical Assistant"])
+
+
+def _verify_patient_ai_scope(
+    db: Session,
+    current_user: User,
+    patient_id: Optional[int],
+    document_id: Optional[int],
+) -> None:
+    if current_user.role != UserRole.PATIENT.value:
+        return
+    patient_profile = db.query(PatientProfile).filter(PatientProfile.user_id == current_user.id).first()
+    if patient_id is not None and (not patient_profile or patient_id != patient_profile.id):
+        raise HTTPException(status_code=403, detail="Unauthorized access to patient record")
+    if document_id is not None:
+        doc = db.query(MedicalDocument).filter(MedicalDocument.id == document_id).first()
+        if not doc:
+            raise HTTPException(status_code=404, detail="Medical document not found")
+        if not patient_profile or doc.patient_id != patient_profile.id:
+            raise HTTPException(status_code=403, detail="Unauthorized access to medical document")
 
 # =========================================================================
 # 1. Document OCR & Text Extraction
@@ -129,11 +151,8 @@ def translate_medical_text(
     Translates medical text between English, Hindi, and Telugu while preserving critical clinical tokens.
     Saves translation to history.
     """
-    # RBAC Check for patient_id if provided
-    if payload.patient_id and current_user.role == UserRole.PATIENT:
-        patient_profile = db.query(PatientProfile).filter(PatientProfile.user_id == current_user.id).first()
-        if not patient_profile or payload.patient_id != patient_profile.id:
-            raise HTTPException(status_code=403, detail="Unauthorized access to patient record")
+    # RBAC Check for patient_id & document_id if provided
+    _verify_patient_ai_scope(db, current_user, payload.patient_id, payload.document_id)
 
     trans_res = MedicalTranslator.translate_medical_text(
         text=payload.text,
@@ -189,11 +208,15 @@ def get_translations_history(
 ):
     query = db.query(TranslationHistory)
 
-    if current_user.role == UserRole.PATIENT:
+    if current_user.role == UserRole.PATIENT.value:
         patient_profile = db.query(PatientProfile).filter(PatientProfile.user_id == current_user.id).first()
-        if not patient_profile:
-            return []
-        query = query.filter(TranslationHistory.patient_id == patient_profile.id)
+        pid = patient_profile.id if patient_profile else -1
+        query = query.filter(
+            or_(
+                TranslationHistory.patient_id == pid,
+                TranslationHistory.user_id == current_user.id,
+            )
+        )
     elif patient_id:
         query = query.filter(TranslationHistory.patient_id == patient_id)
 
@@ -234,9 +257,10 @@ def get_translation_detail(
     r = db.query(TranslationHistory).filter(TranslationHistory.id == id).first()
     if not r:
         raise HTTPException(status_code=404, detail="Translation record not found")
-    if current_user.role == UserRole.PATIENT:
+    if current_user.role == UserRole.PATIENT.value:
         patient_profile = db.query(PatientProfile).filter(PatientProfile.user_id == current_user.id).first()
-        if not patient_profile or r.patient_id != patient_profile.id:
+        pid = patient_profile.id if patient_profile else -1
+        if r.patient_id != pid and r.user_id != current_user.id:
             raise HTTPException(status_code=403, detail="Unauthorized access to record")
     p_name = r.patient.full_name if r.patient else None
     d_title = r.document.title if r.document else None
@@ -310,19 +334,154 @@ def simplify_medical_text(
     Simplifies clinical terminology and instructions into patient-friendly explanations.
     Preserves exact medications, dosages, units, and critical directives.
     Powered by OpenAI Responses API with clinical lexicon fallback.
+    Saves simplification record to history linked to patient and document.
     """
+    _verify_patient_ai_scope(db, current_user, payload.patient_id, payload.document_id)
+
     res = MedicalSimplifier.simplify_text(
         text=payload.text,
         target_lang=payload.target_language or "English"
     )
 
+    # Persist simplification history
+    identified_terms_data = res.get("identified_terms", [])
+    if isinstance(identified_terms_data, list):
+        identified_terms_serializable = [
+            t.model_dump() if hasattr(t, "model_dump") else (t.dict() if hasattr(t, "dict") else t)
+            for t in identified_terms_data
+        ]
+    else:
+        identified_terms_serializable = []
+
+    record = SimplificationHistory(
+        patient_id=payload.patient_id,
+        document_id=payload.document_id,
+        user_id=current_user.id,
+        target_language=res.get("target_language", "English"),
+        original_text=payload.text,
+        simplified_text=res.get("simplified_text", ""),
+        identified_terms_json=json.dumps(identified_terms_serializable),
+        preserved_elements_json=json.dumps(res.get("preserved_elements", {})),
+        uncertain_flags_json=json.dumps(res.get("uncertain_flags", [])),
+        ai_engine=res.get("ai_engine", "AarogyaSeva Medical AI"),
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
     log_activity(
         db, user_id=current_user.id, action="AI_SIMPLIFICATION",
         details=f"Simplified medical text into {res['target_language']}",
-        resource_type="simplification", resource_id=None
+        resource_type="simplification", resource_id=record.id
     )
 
-    return SimplificationResponse(**res)
+    return SimplificationResponse(
+        id=record.id,
+        patient_id=record.patient_id,
+        document_id=record.document_id,
+        created_at=record.created_at,
+        **res
+    )
+
+@router.get("/simplifications", response_model=List[SimplificationHistoryResponse])
+def get_simplifications_history(
+    patient_id: Optional[int] = Query(None),
+    document_id: Optional[int] = Query(None),
+    limit: int = Query(50, le=200),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Returns simplification history records filtered by patient_id or document_id.
+    """
+    query = db.query(SimplificationHistory)
+
+    if current_user.role == UserRole.PATIENT.value:
+        patient_profile = db.query(PatientProfile).filter(PatientProfile.user_id == current_user.id).first()
+        pid = patient_profile.id if patient_profile else -1
+        query = query.filter(
+            or_(
+                SimplificationHistory.patient_id == pid,
+                SimplificationHistory.user_id == current_user.id,
+            )
+        )
+    elif patient_id:
+        query = query.filter(SimplificationHistory.patient_id == patient_id)
+
+    if document_id:
+        query = query.filter(SimplificationHistory.document_id == document_id)
+
+    records = query.order_by(SimplificationHistory.created_at.desc()).limit(limit).all()
+
+    result = []
+    for r in records:
+        p_name = r.patient.full_name if r.patient else None
+        d_title = r.document.title if r.document else None
+        terms_raw = json.loads(r.identified_terms_json or "[]")
+        terms_objs = [SimplifiedTermItem(**t) for t in terms_raw]
+        preserved_raw = json.loads(r.preserved_elements_json or "{}")
+        uncertain_raw = json.loads(r.uncertain_flags_json or "[]")
+
+        result.append(
+            SimplificationHistoryResponse(
+                id=r.id,
+                patient_id=r.patient_id,
+                patient_name=p_name,
+                document_id=r.document_id,
+                document_title=d_title,
+                target_language=r.target_language,
+                original_text=r.original_text,
+                simplified_text=r.simplified_text,
+                identified_terms=terms_objs,
+                preserved_elements=preserved_raw,
+                uncertain_flags=uncertain_raw,
+                ai_engine=r.ai_engine,
+                created_at=r.created_at,
+            )
+        )
+    return result
+
+@router.get("/simplifications/{id}", response_model=SimplificationHistoryResponse)
+def get_simplification_detail(
+    id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Returns single simplification record by ID with RBAC check.
+    """
+    r = db.query(SimplificationHistory).filter(SimplificationHistory.id == id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Simplification record not found")
+
+    if current_user.role == UserRole.PATIENT.value:
+        patient_profile = db.query(PatientProfile).filter(PatientProfile.user_id == current_user.id).first()
+        pid = patient_profile.id if patient_profile else -1
+        if r.patient_id != pid and r.user_id != current_user.id:
+            raise HTTPException(status_code=403, detail="Unauthorized access to record")
+
+    p_name = r.patient.full_name if r.patient else None
+    d_title = r.document.title if r.document else None
+    terms_raw = json.loads(r.identified_terms_json or "[]")
+    terms_objs = [SimplifiedTermItem(**t) for t in terms_raw]
+    preserved_raw = json.loads(r.preserved_elements_json or "{}")
+    uncertain_raw = json.loads(r.uncertain_flags_json or "[]")
+
+    return SimplificationHistoryResponse(
+        id=r.id,
+        patient_id=r.patient_id,
+        patient_name=p_name,
+        document_id=r.document_id,
+        document_title=d_title,
+        target_language=r.target_language,
+        original_text=r.original_text,
+        simplified_text=r.simplified_text,
+        identified_terms=terms_objs,
+        preserved_elements=preserved_raw,
+        uncertain_flags=uncertain_raw,
+        ai_engine=r.ai_engine,
+        created_at=r.created_at,
+    )
 
 @router.post("/guidance", response_model=GuidanceResponse)
 def get_contextual_medical_guidance(
@@ -371,11 +530,8 @@ def extract_medical_entities(
     Extracts structured clinical entities: diseases, medications (name, dosage, frequency, route),
     and treatment instructions.
     """
-    # RBAC check for patient_id
-    if payload.patient_id and current_user.role == UserRole.PATIENT:
-        patient_profile = db.query(PatientProfile).filter(PatientProfile.user_id == current_user.id).first()
-        if not patient_profile or payload.patient_id != patient_profile.id:
-            raise HTTPException(status_code=403, detail="Unauthorized access to patient profile")
+    # RBAC check for patient_id & document_id
+    _verify_patient_ai_scope(db, current_user, payload.patient_id, payload.document_id)
 
     extracted = MedicalNEREngine.extract_entities(payload.text)
 
@@ -431,11 +587,15 @@ def get_extracted_entities_history(
     db: Session = Depends(get_db)
 ):
     query = db.query(ExtractedMedicalEntity)
-    if current_user.role == UserRole.PATIENT:
+    if current_user.role == UserRole.PATIENT.value:
         patient_profile = db.query(PatientProfile).filter(PatientProfile.user_id == current_user.id).first()
-        if not patient_profile:
-            return []
-        query = query.filter(ExtractedMedicalEntity.patient_id == patient_profile.id)
+        pid = patient_profile.id if patient_profile else -1
+        query = query.filter(
+            or_(
+                ExtractedMedicalEntity.patient_id == pid,
+                ExtractedMedicalEntity.user_id == current_user.id,
+            )
+        )
     elif patient_id:
         query = query.filter(ExtractedMedicalEntity.patient_id == patient_id)
 
@@ -585,6 +745,15 @@ def explain_symptom_ai(
     causes = [c.strip() for c in (db_sym.possible_causes_en.split(",") if db_sym else ["Viral illness", "Fatigue", "Environmental factor"])]
     self_care = [s.strip() for s in (db_sym.self_care_advice_en.split(".") if db_sym else ["Rest adequately", "Drink plenty of clean fluids"])]
     urgent = db_sym.when_to_see_doctor_en if db_sym else "Seek prompt medical care if symptoms persist beyond 48 hours or worsen."
+
+    target_lang = (payload.language or "English").strip().capitalize()
+    if target_lang != "English" and MedicalTranslator.is_supported_language(target_lang):
+        desc_tr = MedicalTranslator.translate_medical_text(desc, target_lang, "English")
+        urgent_tr = MedicalTranslator.translate_medical_text(urgent, target_lang, "English")
+        if desc_tr.get("status") not in ("Unsupported Language", "Translation Unavailable"):
+            desc = desc_tr["translated_text"]
+        if urgent_tr.get("status") not in ("Unsupported Language", "Translation Unavailable"):
+            urgent = urgent_tr["translated_text"]
 
     res = {
         "symptom_name": payload.symptom_name,
@@ -774,7 +943,16 @@ def get_ai_dashboard_stats(
         total_documents_processed=total_docs,
         total_translations=total_translations,
         total_entities_extracted=int(total_entities),
-        supported_languages=["English", "Hindi", "Telugu"],
+        supported_languages=[
+            "English",
+            "Hindi",
+            "Telugu",
+            "Marathi",
+            "Gujarati",
+            "Bengali",
+            "Tamil",
+            "Kannada",
+        ],
         recent_translations=recent_trans,
         recent_extractions=recent_ext,
         knowledge_base_article_count=kb_count,

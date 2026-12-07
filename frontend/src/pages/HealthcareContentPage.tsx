@@ -255,7 +255,7 @@ export const HealthcareContentPage: React.FC<HealthcareContentPageProps> = ({
 
       {/* Reader Modal */}
       {readingArticle && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#171923]/60 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#171923]/60">
           <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-soft-lg border border-[#E9DDF8] overflow-hidden">
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#E9DDF8] bg-[#FAF9FC]">
               <div className="flex items-center gap-2">

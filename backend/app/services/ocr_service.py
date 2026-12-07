@@ -23,7 +23,8 @@ for path in TESSERACT_PATHS:
 
 def detect_language_robust(text: str) -> Tuple[str, float]:
     """
-    Detects language with script heuristics and fallback to langdetect.
+    Detects language across English, Hindi, Marathi, Telugu, Gujarati, Bengali, Tamil, and Kannada
+    with Unicode script heuristics and fallback to langdetect.
     Returns (language_name, confidence).
     """
     if not text or len(text.strip()) < 3:
@@ -31,28 +32,57 @@ def detect_language_robust(text: str) -> Tuple[str, float]:
 
     # Script-based heuristics for Indian languages
     devanagari_chars = len(re.findall(r'[\u0900-\u097F]', text))
+    bengali_chars = len(re.findall(r'[\u0980-\u09FF]', text))
+    gujarati_chars = len(re.findall(r'[\u0A80-\u0AFF]', text))
+    tamil_chars = len(re.findall(r'[\u0B80-\u0BFF]', text))
     telugu_chars = len(re.findall(r'[\u0C00-\u0C7F]', text))
+    kannada_chars = len(re.findall(r'[\u0C80-\u0CFF]', text))
     latin_chars = len(re.findall(r'[A-Za-z]', text))
-    total_letters = devanagari_chars + telugu_chars + latin_chars
+
+    total_letters = (
+        devanagari_chars
+        + bengali_chars
+        + gujarati_chars
+        + tamil_chars
+        + telugu_chars
+        + kannada_chars
+        + latin_chars
+    )
 
     if total_letters > 0:
-        if devanagari_chars / total_letters > 0.3:
-            return "Hindi", 0.98
+        if bengali_chars / total_letters > 0.3:
+            return "Bengali", 0.98
+        if gujarati_chars / total_letters > 0.3:
+            return "Gujarati", 0.98
+        if tamil_chars / total_letters > 0.3:
+            return "Tamil", 0.98
         if telugu_chars / total_letters > 0.3:
             return "Telugu", 0.98
+        if kannada_chars / total_letters > 0.3:
+            return "Kannada", 0.98
+        if devanagari_chars / total_letters > 0.3:
+            try:
+                if detect(text) == "mr":
+                    return "Marathi", 0.95
+            except Exception:
+                pass
+            return "Hindi", 0.98
         if latin_chars / total_letters > 0.6:
             return "English", 0.96
 
+    code_map = {
+        "hi": "Hindi",
+        "mr": "Marathi",
+        "te": "Telugu",
+        "gu": "Gujarati",
+        "bn": "Bengali",
+        "ta": "Tamil",
+        "kn": "Kannada",
+        "en": "English",
+    }
     try:
         lang_code = detect(text)
-        if lang_code == "hi":
-            return "Hindi", 0.95
-        elif lang_code == "te":
-            return "Telugu", 0.95
-        elif lang_code in ["en", "es", "fr", "de"]:
-            return "English", 0.92
-        else:
-            return "English", 0.85
+        return code_map.get(lang_code, "English"), 0.92 if lang_code in code_map else 0.82
     except Exception:
         return "English", 0.80
 

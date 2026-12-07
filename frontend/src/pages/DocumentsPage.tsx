@@ -1,36 +1,83 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { api } from '../services/api';
+import { api, getToken, API_BASE } from '../services/api';
 import { MedicalDocument } from '../types';
 import {
   FileText,
   Search,
-  Filter,
   Upload,
   Eye,
   Download,
   Trash2,
   Loader2,
   FolderOpen,
+  Languages,
+  BookmarkCheck,
+  BookmarkPlus,
 } from 'lucide-react';
+import {
+  getSavedDocuments,
+  saveDocumentOffline,
+  removeSavedDocument,
+} from '../utils/offlineStore';
+import { FamilyContextBanner } from '../components/SpeakGuide';
 
 interface DocumentsPageProps {
   onOpenUpload: () => void;
   onViewDocument: (doc: MedicalDocument) => void;
+  onTranslateDoc?: (doc: MedicalDocument) => void;
+  onUnderstandDoc?: (doc: MedicalDocument) => void;
+  onOpenSubTab?: (tab: string) => void;
 }
 
-export const DocumentsPage: React.FC<DocumentsPageProps> = ({ onOpenUpload, onViewDocument }) => {
-  const { user } = useAuth();
+export const DocumentsPage: React.FC<DocumentsPageProps> = ({
+  onOpenUpload,
+  onViewDocument,
+  onTranslateDoc,
+  onUnderstandDoc,
+  onOpenSubTab,
+}) => {
+  const { user, activeFamilyMember, isOnline } = useAuth();
   const [documents, setDocuments] = useState<MedicalDocument[]>([]);
+  const [savedOfflineIds, setSavedOfflineIds] = useState<Set<number>>(new Set());
   const [isLoading, setIsLoading] = useState(true);
   const [searchVal, setSearchVal] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [actionLoading, setActionLoading] = useState<number | null>(null);
 
+  const loadOfflineMap = async () => {
+    const saved = await getSavedDocuments();
+    setSavedOfflineIds(new Set(saved.map((d) => d.id)));
+  };
+
   const fetchDocuments = async () => {
     setIsLoading(true);
     try {
+      await loadOfflineMap();
+      if (!isOnline) {
+        const offlineSaved = await getSavedDocuments();
+        setDocuments(
+          offlineSaved.map((d) => ({
+            id: d.id,
+            patient_id: 0,
+            family_member_id: d.family_member_id,
+            patient_name: d.patient_name,
+            document_type: d.document_type as any,
+            title: d.title,
+            description: d.description || undefined,
+            file_name: d.original_filename,
+            original_filename: d.original_filename,
+            file_size: 0,
+            mime_type: 'offline/saved',
+            status: 'Saved Offline',
+            created_at: d.created_at,
+            updated_at: d.saved_at,
+          }))
+        );
+        return;
+      }
       const data = await api.listDocuments({
+        family_member_id: activeFamilyMember?.id,
         document_type: typeFilter || undefined,
         search: searchVal || undefined,
       });
@@ -44,18 +91,55 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({ onOpenUpload, onVi
 
   useEffect(() => {
     fetchDocuments();
-  }, [typeFilter, searchVal]);
+  }, [typeFilter, searchVal, activeFamilyMember?.id, isOnline]);
+
+  const handleAuthenticatedDownload = async (doc: MedicalDocument) => {
+    try {
+      const token = getToken();
+      const res = await fetch(`${API_BASE}/medical-documents/${doc.id}/download`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error('Download failed.');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = doc.original_filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      alert(err?.message || 'Could not download document.');
+    }
+  };
+
+  const handleToggleOfflineSave = async (doc: MedicalDocument) => {
+    if (savedOfflineIds.has(doc.id)) {
+      await removeSavedDocument(doc.id);
+    } else {
+      await saveDocumentOffline({
+        id: doc.id,
+        title: doc.title,
+        document_type: doc.document_type,
+        patient_name: doc.patient_name,
+        family_member_id: doc.family_member_id,
+        original_filename: doc.original_filename,
+        description: doc.description,
+        created_at: doc.created_at,
+      });
+    }
+    await loadOfflineMap();
+  };
 
   const handleDelete = async (docId: number) => {
-    if (!window.confirm('Are you sure you want to delete this document from medical records?')) {
-      return;
-    }
+    if (!window.confirm('Remove this saved document?')) return;
     setActionLoading(docId);
     try {
       await api.deleteDocument(docId);
       await fetchDocuments();
     } catch (err: any) {
-      alert(err.message || 'Failed to delete document.');
+      alert(err.message || 'Could not remove document.');
     } finally {
       setActionLoading(null);
     }
@@ -67,177 +151,231 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({ onOpenUpload, onVi
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   };
 
-  const getTypeBadge = (type: string) => {
-    const map: Record<string, { label: string; bg: string; text: string; border: string }> = {
-      prescription: { label: 'Prescription', bg: 'bg-[#F8F3EA]', text: 'text-[#8A6729]', border: 'border-[#E7D4AE]' },
-      discharge_summary: { label: 'Discharge Summary', bg: 'bg-[#E9DDF8]', text: 'text-[#352447]', border: 'border-[#D5BEF4]' },
-      medical_report: { label: 'Lab Diagnostic Report', bg: 'bg-[#FAF7FD]', text: 'text-[#352447]', border: 'border-[#A879E8]/30' },
-      other: { label: 'Clinical Doc', bg: 'bg-[#FAF9FC]', text: 'text-[#858392]', border: 'border-[#E9DDF8]' },
+  const getTypeLabel = (type: string) => {
+    const map: Record<string, string> = {
+      prescription: 'Prescription',
+      discharge_summary: 'Discharge Paper',
+      medical_report: 'Lab Report',
+      other: 'Health Document',
     };
-    const t = map[type] || { label: type, bg: 'bg-[#FAF9FC]', text: 'text-[#858392]', border: 'border-[#E9DDF8]' };
-    return (
-      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${t.bg} ${t.text} ${t.border}`}>
-        {t.label}
-      </span>
-    );
+    return map[type] || 'Health Document';
   };
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white p-6 rounded-3xl border border-[#E9DDF8] shadow-soft flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-xl font-black text-[#171923] flex items-center gap-2.5">
-              <span className="p-2 rounded-xl bg-[#E9DDF8] text-[#352447]">
-                <FolderOpen className="w-5 h-5 text-[#A879E8]" />
-              </span>
-              Clinical Document Repository
-            </h2>
-            <span className="text-[10px] font-bold text-[#352447] bg-[#E9DDF8] px-2.5 py-0.5 rounded-full border border-[#D5BEF4]">
-              {documents.length} Files
-            </span>
+      {onOpenSubTab && <FamilyContextBanner onManageFamily={() => onOpenSubTab('family_profiles')} />}
+      {/* Header + Quick Sub-Tools inside My Documents */}
+      <header className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h1 className="text-2xl sm:text-3xl font-heading text-[#18201B]">
+              My Documents
+            </h1>
+            <p className="text-base text-[#47524B]">
+              Store medical papers, translate them into your language, or see reports in simple words.
+            </p>
           </div>
-          <p className="text-xs text-[#858392] mt-1.5">
-            Digitized prescriptions, discharge summaries, laboratory diagnostic reports and healthcare records
-          </p>
-        </div>
-        <button
-          onClick={onOpenUpload}
-          className="flex items-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-[#A879E8] to-[#915BDB] hover:from-[#9563D6] hover:to-[#834EC5] rounded-xl shadow-soft hover:shadow-glow-orchid transition-all self-start sm:self-auto cursor-pointer"
-        >
-          <Upload className="w-4 h-4 text-white" />
-          <span>Upload Document</span>
-        </button>
-      </div>
 
-      {/* Filter and Search Bar */}
-      <div className="flex flex-wrap items-center gap-3 bg-white p-4 rounded-2xl border border-[#E9DDF8] shadow-soft">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#858392]" />
+          <button
+            type="button"
+            onClick={onOpenUpload}
+            className="min-h-12 inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-semibold text-white bg-[#004526] hover:bg-[#1B5E3A] rounded-xl cursor-pointer shrink-0"
+          >
+            <Upload className="w-5 h-5" aria-hidden="true" />
+            <span>Upload Document</span>
+          </button>
+        </div>
+
+        {/* Document Tool Switcher */}
+        {onOpenSubTab && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => onOpenSubTab('ai_simplification')}
+              className="min-h-12 p-4 bg-white hover:bg-[#EAF3E9] border border-[#C0C9BF] rounded-2xl flex items-center gap-3 text-left cursor-pointer"
+            >
+              <div className="w-11 h-11 rounded-xl bg-[#EAF3E9] border border-[#C0C9BF] text-[#004526] flex items-center justify-center shrink-0">
+                <FileText className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div>
+                <div className="text-lg font-heading text-[#18201B]">Understand My Report</div>
+                <div className="text-sm text-[#47524B]">Explain test results &amp; medicines</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenSubTab('ai_translation')}
+              className="min-h-12 p-4 bg-white hover:bg-[#EAF3E9] border border-[#C0C9BF] rounded-2xl flex items-center gap-3 text-left cursor-pointer"
+            >
+              <div className="w-11 h-11 rounded-xl bg-[#EAF3E9] border border-[#C0C9BF] text-[#004526] flex items-center justify-center shrink-0">
+                <Languages className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div>
+                <div className="text-lg font-heading text-[#18201B]">Translate a Medical Document</div>
+                <div className="text-sm text-[#47524B]">Read papers in English, हिन्दी, or తెలుగు</div>
+              </div>
+            </button>
+          </div>
+        )}
+      </header>
+
+      {/* Filter & Search Bar */}
+      <div className="bg-white border border-[#C0C9BF] rounded-2xl p-4 flex flex-col sm:flex-row gap-3">
+        <div className="relative flex-1">
+          <Search className="w-5 h-5 text-[#47524B] absolute left-4 top-1/2 -translate-y-1/2" aria-hidden="true" />
+          <label htmlFor="doc-search-input" className="sr-only">
+            Search saved documents
+          </label>
           <input
+            id="doc-search-input"
             type="text"
             value={searchVal}
             onChange={(e) => setSearchVal(e.target.value)}
-            placeholder="Search documents by title or filename..."
-            className="w-full pl-10 pr-4 py-2 text-xs bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] placeholder-[#858392]/70 focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30 focus:border-[#A879E8] transition-all"
+            placeholder="Search saved documents by name..."
+            className="w-full min-h-12 pl-12 pr-4 py-2 text-base bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
           />
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <Filter className="w-3.5 h-3.5 text-[#858392]" />
-          <select
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="px-3 py-2 text-xs bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-          >
-            <option value="">All Document Types</option>
-            <option value="prescription">Prescriptions</option>
-            <option value="discharge_summary">Discharge Summaries</option>
-            <option value="medical_report">Medical Lab Reports</option>
-            <option value="other">Other Documents</option>
-          </select>
-        </div>
+        <select
+          aria-label="Filter by document type"
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value)}
+          className="min-h-12 px-4 py-2 text-base bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+        >
+          <option value="">All Document Types</option>
+          <option value="prescription">Prescriptions</option>
+          <option value="discharge_summary">Discharge Papers</option>
+          <option value="medical_report">Lab Reports</option>
+          <option value="other">Other Files</option>
+        </select>
       </div>
 
-      {/* Document Listing */}
+      {/* Document Cards List (Mobile-first single column) */}
       {isLoading ? (
-        <div className="flex flex-col items-center justify-center p-14 bg-white rounded-3xl border border-[#E9DDF8] shadow-soft">
-          <Loader2 className="w-8 h-8 animate-spin text-[#A879E8] mb-2" />
-          <span className="text-xs font-bold text-[#352447]">Retrieving medical documents...</span>
+        <div className="bg-white border border-[#C0C9BF] rounded-2xl p-12 text-center space-y-2">
+          <Loader2 className="w-7 h-7 animate-spin text-[#004526] mx-auto" aria-hidden="true" />
+          <p className="text-base text-[#47524B]">Loading your saved documents...</p>
         </div>
       ) : documents.length === 0 ? (
-        <div className="text-center p-14 bg-white rounded-3xl border border-[#E9DDF8] shadow-soft">
-          <div className="w-12 h-12 rounded-2xl bg-[#E9DDF8] text-[#352447] flex items-center justify-center mx-auto mb-3">
-            <FileText className="w-6 h-6 text-[#A879E8]" />
-          </div>
-          <h4 className="text-sm font-bold text-[#171923]">No Medical Documents Found</h4>
-          <p className="text-xs text-[#858392] mt-1 max-w-sm mx-auto">
-            Click "Upload Document" to upload a prescription, discharge summary or lab report.
+        <div className="bg-white border border-[#C0C9BF] rounded-2xl p-10 text-center space-y-3">
+          <FolderOpen className="w-10 h-10 text-[#004526] mx-auto" aria-hidden="true" />
+          <h2 className="text-xl font-heading text-[#18201B]">No Saved Documents Yet</h2>
+          <p className="text-base text-[#47524B] max-w-md mx-auto">
+            Tap &ldquo;Upload Document&rdquo; to save a prescription photo, lab report, or PDF file here.
           </p>
         </div>
       ) : (
-        <div className="bg-white rounded-3xl border border-[#E9DDF8] shadow-soft overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-[#171923]">
-              <thead className="bg-[#FAF9FC] border-b border-[#E9DDF8] text-[11px] font-bold text-[#352447] uppercase tracking-wider">
-                <tr>
-                  <th className="px-6 py-4">Document Title</th>
-                  <th className="px-6 py-4">Type</th>
-                  <th className="px-6 py-4">Patient</th>
-                  <th className="px-6 py-4">Upload Date</th>
-                  <th className="px-6 py-4">Uploaded By</th>
-                  <th className="px-6 py-4">Format / Size</th>
-                  <th className="px-6 py-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#FAF9FC]">
-                {documents.map((doc) => {
-                  const downloadUrl = api.getDocumentDownloadUrl(doc.id);
-                  const canDelete =
-                    user?.role === 'admin' || doc.uploaded_by_id === user?.id;
+        <div className="space-y-4">
+          {documents.map((doc) => {
+            const downloadUrl = api.getDocumentDownloadUrl(doc.id);
+            const canDelete = user?.role === 'admin' || doc.uploaded_by_id === user?.id;
 
-                  return (
-                    <tr key={doc.id} className="hover:bg-[#FAF9FC]/90 transition-colors">
-                      <td className="px-6 py-4">
-                        <div className="font-bold text-[#171923]">{doc.title}</div>
-                        <div className="text-[11px] text-[#858392] font-mono mt-0.5 truncate max-w-xs">
-                          {doc.original_filename}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">{getTypeBadge(doc.document_type)}</td>
-                      <td className="px-6 py-4 font-semibold text-[#352447]">
-                        {doc.patient_name || `#${doc.patient_id}`}
-                      </td>
-                      <td className="px-6 py-4 text-[#858392]">
-                        {new Date(doc.created_at).toLocaleDateString()}
-                      </td>
-                      <td className="px-6 py-4 text-[#858392]">{doc.uploaded_by_name || 'System'}</td>
-                      <td className="px-6 py-4 text-[#858392]">
-                        <span className="uppercase font-mono text-[10px] bg-[#E9DDF8] text-[#352447] px-2 py-0.5 rounded-md font-bold">
-                          {doc.original_filename.split('.').pop() || 'FILE'}
-                        </span>{' '}
-                        <span className="text-[11px] text-[#858392] ml-1">
-                          ({formatFileSize(doc.file_size)})
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-right space-x-2">
-                        <button
-                          onClick={() => onViewDocument(doc)}
-                          className="p-2 text-[#352447] hover:text-[#A879E8] rounded-xl hover:bg-[#E9DDF8]/50 transition-colors cursor-pointer"
-                          title="View Document Inline"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                        <a
-                          href={downloadUrl}
-                          download={doc.original_filename}
-                          className="inline-block p-2 text-[#352447] hover:text-[#A879E8] rounded-xl hover:bg-[#E9DDF8]/50 transition-colors cursor-pointer"
-                          title="Download File"
-                        >
-                          <Download className="w-4 h-4" />
-                        </a>
-                        {canDelete && (
-                          <button
-                            onClick={() => handleDelete(doc.id)}
-                            disabled={actionLoading === doc.id}
-                            className="p-2 text-[#858392] hover:text-red-600 rounded-xl hover:bg-red-50 transition-colors cursor-pointer"
-                            title="Delete Document"
-                          >
-                            {actionLoading === doc.id ? (
-                              <Loader2 className="w-4 h-4 animate-spin text-red-500" />
-                            ) : (
-                              <Trash2 className="w-4 h-4" />
-                            )}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+            return (
+              <article
+                key={doc.id}
+                className="bg-white border border-[#C0C9BF] rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+              >
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-3 py-0.5 rounded-full text-sm font-semibold bg-[#EAF3E9] text-[#09522F] border border-[#C0C9BF]">
+                      {getTypeLabel(doc.document_type)}
+                    </span>
+                    <span className="text-sm text-[#47524B]">
+                      {new Date(doc.created_at).toLocaleDateString()} • {formatFileSize(doc.file_size)}
+                    </span>
+                  </div>
+                  <h2 className="text-xl font-heading text-[#18201B] truncate">{doc.title}</h2>
+                  <p className="text-base text-[#47524B] truncate">
+                    {doc.patient_name ? `Patient: ${doc.patient_name} • ` : ''}
+                    {doc.original_filename}
+                  </p>
+                </div>
+
+                {/* Clear Icon + Text Action Buttons (min-h-12) */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {onUnderstandDoc && (
+                    <button
+                      type="button"
+                      onClick={() => onUnderstandDoc(doc)}
+                      className="min-h-12 inline-flex items-center gap-2 px-4 py-2 text-base font-semibold text-white bg-[#004526] hover:bg-[#1B5E3A] rounded-xl cursor-pointer"
+                    >
+                      <FileText className="w-4 h-4" aria-hidden="true" />
+                      <span>Understand</span>
+                    </button>
+                  )}
+
+                  {onTranslateDoc && (
+                    <button
+                      type="button"
+                      onClick={() => onTranslateDoc(doc)}
+                      className="min-h-12 inline-flex items-center gap-2 px-4 py-2 text-base font-semibold text-[#004526] bg-[#EAF3E9] hover:bg-[#DCEAD9] border border-[#C0C9BF] rounded-xl cursor-pointer"
+                    >
+                      <Languages className="w-4 h-4" aria-hidden="true" />
+                      <span>Translate</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => onViewDocument(doc)}
+                    className="min-h-12 inline-flex items-center gap-2 px-4 py-2 text-base font-medium text-[#18201B] bg-[#F8FAF4] hover:bg-[#EAF3E9] border border-[#C0C9BF] rounded-xl cursor-pointer"
+                  >
+                    <Eye className="w-4 h-4 text-[#004526]" aria-hidden="true" />
+                    <span>View</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleAuthenticatedDownload(doc)}
+                    disabled={!isOnline}
+                    className="min-h-12 inline-flex items-center gap-2 px-4 py-2 text-base font-medium text-[#18201B] bg-[#F8FAF4] hover:bg-[#EAF3E9] border border-[#C0C9BF] rounded-xl cursor-pointer disabled:opacity-50"
+                  >
+                    <Download className="w-4 h-4 text-[#004526]" aria-hidden="true" />
+                    <span>Download</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleToggleOfflineSave(doc)}
+                    className={`min-h-12 inline-flex items-center gap-2 px-4 py-2 text-base font-medium border rounded-xl cursor-pointer ${
+                      savedOfflineIds.has(doc.id)
+                        ? 'bg-[#EAF3E9] text-[#09522F] border-[#004526]'
+                        : 'bg-[#F8FAF4] text-[#18201B] border-[#C0C9BF] hover:bg-[#EAF3E9]'
+                    }`}
+                  >
+                    {savedOfflineIds.has(doc.id) ? (
+                      <>
+                        <BookmarkCheck className="w-4 h-4" aria-hidden="true" />
+                        <span>Saved Offline</span>
+                      </>
+                    ) : (
+                      <>
+                        <BookmarkPlus className="w-4 h-4 text-[#004526]" aria-hidden="true" />
+                        <span>Save Offline</span>
+                      </>
+                    )}
+                  </button>
+
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(doc.id)}
+                      disabled={actionLoading === doc.id}
+                      className="min-h-12 inline-flex items-center gap-2 px-4 py-2 text-base font-medium text-[#BA1A1A] bg-white hover:bg-[#FFDAD6] border border-[#C0C9BF] rounded-xl cursor-pointer"
+                    >
+                      {actionLoading === doc.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      )}
+                      <span>Delete</span>
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </div>

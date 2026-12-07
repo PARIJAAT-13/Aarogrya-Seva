@@ -1,216 +1,152 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useAuth, SUPPORTED_LANGUAGES } from '../context/AuthContext';
 import {
-  Search,
-  Globe,
+  HeartPulse,
+  Home,
+  FolderOpen,
+  HeartHandshake,
   User as UserIcon,
-  Shield,
-  LogOut,
+  Globe,
   Check,
-  Stethoscope,
-  X,
-  Menu,
   ChevronDown,
 } from 'lucide-react';
+import { normalizeAppLanguage, UI_COPY } from '../utils/uiText';
+import { getNavSectionGroup } from './MobileBottomNav';
 
 interface NavbarProps {
-  onSearch?: (query: string) => void;
   activeTab: string;
   setActiveTab: (tab: string) => void;
-  onToggleMobileMenu?: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({
-  onSearch,
-  activeTab,
-  setActiveTab,
-  onToggleMobileMenu,
-}) => {
-  const { user, selectedLanguage, setLanguage, logout } = useAuth();
-  const [searchVal, setSearchVal] = useState('');
-  const [showLangMenu, setShowLangMenu] = useState(false);
-  const [showProfileMenu, setShowProfileMenu] = useState(false);
+export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
+  const { selectedLanguage, setLanguage } = useAuth();
+  const lang = normalizeAppLanguage(selectedLanguage);
+  const navCopy = UI_COPY[lang].nav;
+  const activeGroup = getNavSectionGroup(activeTab);
 
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (onSearch) onSearch(searchVal);
-  };
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  const getRoleBadge = (role: string) => {
-    switch (role) {
-      case 'admin':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#352447] text-white border border-[#241731] shadow-soft">
-            <Shield className="w-3.5 h-3.5 text-[#E7D4AE]" />
-            <span>Administrator</span>
-          </span>
-        );
-      case 'healthcare_worker':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#E9DDF8] text-[#352447] border border-[#D5BEF4] shadow-soft">
-            <Stethoscope className="w-3.5 h-3.5 text-[#A879E8]" />
-            <span>Health Practitioner</span>
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#F8F3EA] text-[#7B5C28] border border-[#E7D4AE] shadow-soft">
-            <UserIcon className="w-3.5 h-3.5 text-[#B89759]" />
-            <span>Patient Portal</span>
-          </span>
-        );
-    }
-  };
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setLangMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const currentLangOption =
+    SUPPORTED_LANGUAGES.find((l) => l.code === lang) || SUPPORTED_LANGUAGES[0];
+
+  const navLinks = [
+    { id: 'dashboard', label: navCopy.home, icon: Home },
+    { id: 'documents', label: navCopy.documentsDesktop, icon: FolderOpen },
+    { id: 'health_help', label: navCopy.healthHelpDesktop, icon: HeartPulse },
+    { id: 'preview_sevak', label: navCopy.sevak, icon: HeartHandshake },
+    { id: 'profile', label: navCopy.profile, icon: UserIcon },
+  ];
 
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between h-18 px-4 md:px-8 bg-white/90 backdrop-blur-md border-b border-[#E9DDF8] shadow-soft">
-      {/* Search Bar & Mobile Trigger */}
-      <div className="flex items-center gap-3 flex-1 max-w-xl">
-        {onToggleMobileMenu && (
-          <button
-            onClick={onToggleMobileMenu}
-            className="md:hidden p-2 text-[#352447] hover:bg-[#E9DDF8]/50 rounded-xl transition-colors cursor-pointer"
-            title="Open navigation menu"
-            aria-label="Open navigation menu"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-        )}
-
-        <form onSubmit={handleSearchSubmit} className="relative flex-1">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#858392]" />
-          <input
-            type="text"
-            value={searchVal}
-            onChange={(e) => {
-              setSearchVal(e.target.value);
-              if (onSearch) onSearch(e.target.value);
-            }}
-            placeholder="Search patients, medical records, clinical documents..."
-            className="w-full pl-10 pr-9 py-2 text-xs md:text-sm bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] placeholder-[#858392]/70 focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30 focus:border-[#A879E8] transition-all"
-          />
-          {searchVal && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchVal('');
-                if (onSearch) onSearch('');
-              }}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#858392] hover:text-[#171923] cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </form>
-      </div>
-
-      {/* Right Controls */}
-      <div className="flex items-center gap-2.5 md:gap-3.5">
-        {/* Role Badge */}
-        {user && <div className="hidden sm:block">{getRoleBadge(user.role)}</div>}
-
-        {/* Regional Language Selector */}
-        <div className="relative">
-          <button
-            onClick={() => setShowLangMenu(!showLangMenu)}
-            className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-[#352447] bg-[#FAF9FC] hover:bg-[#E9DDF8]/60 border border-[#E9DDF8] rounded-xl transition-all shadow-soft cursor-pointer"
-            title="Select Regional Language"
-          >
-            <Globe className="w-3.5 h-3.5 text-[#A879E8]" />
-            <span>
-              {SUPPORTED_LANGUAGES.find((l) => l.code === selectedLanguage)?.native || selectedLanguage}
+    <header className="sticky top-0 z-40 bg-[#004526] text-white border-b border-[#00331C] shadow-sm">
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 min-h-[68px] py-2 flex items-center justify-between gap-2 sm:gap-4">
+        {/* Left: Brand Logo + Name */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('dashboard')}
+          className="min-h-12 flex items-center gap-2.5 px-1.5 rounded-xl hover:bg-[#1B5E3A] cursor-pointer shrink-0"
+          aria-label="AarogyaSeva Home"
+        >
+          <div className="w-10 h-10 rounded-xl bg-[#C85A32] text-white flex items-center justify-center shrink-0">
+            <HeartPulse className="w-5 h-5" aria-hidden="true" />
+          </div>
+          <div className="text-left leading-tight">
+            <span className="font-heading text-lg sm:text-xl text-white tracking-tight block">
+              AarogyaSeva
             </span>
-            <ChevronDown className="w-3 h-3 text-[#858392]" />
-          </button>
+            <span className="hidden sm:block text-[11px] text-[#DCEAD9] font-medium">
+              Community Health Companion
+            </span>
+          </div>
+        </button>
 
-          {showLangMenu && (
-            <div className="absolute right-0 mt-2 w-52 bg-white border border-[#E9DDF8] rounded-2xl shadow-soft-lg py-2 z-50">
-              <div className="px-3.5 py-1.5 text-[10px] font-bold text-[#858392] uppercase tracking-wider">
-                Language / भाषा
-              </div>
-              <div className="mt-1 max-h-56 overflow-y-auto divide-y divide-[#FAF9FC]">
-                {SUPPORTED_LANGUAGES.map((lang) => (
-                  <button
-                    key={lang.code}
-                    onClick={() => {
-                      setLanguage(lang.code);
-                      setShowLangMenu(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-3.5 py-2 text-xs text-left transition-colors cursor-pointer ${
-                      selectedLanguage === lang.code
-                        ? 'bg-[#E9DDF8] text-[#352447] font-bold'
-                        : 'text-[#171923] hover:bg-[#FAF9FC]'
-                    }`}
-                  >
-                    <div>
-                      <span className="font-semibold">{lang.native}</span>
-                      <span className="text-[#858392] text-[10px] ml-1.5">({lang.name})</span>
-                    </div>
-                    {selectedLanguage === lang.code && <Check className="w-3.5 h-3.5 text-[#352447]" />}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        {/* Center: 5 Clean Main Destinations (Desktop) */}
+        <nav aria-label="Main navigation" className="hidden lg:flex items-center gap-1">
+          {navLinks.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeGroup === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`min-h-12 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-base whitespace-nowrap cursor-pointer ${
+                  isActive
+                    ? 'bg-[#C85A32] text-white font-bold shadow-sm'
+                    : 'text-[#F8FAF4] hover:bg-[#1B5E3A] font-medium'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
-        {/* User Profile dropdown */}
-        <div className="relative">
+        {/* Right: Accessible 8-Language Native-Script Selector (Mobile + Desktop) */}
+        <div className="relative shrink-0" ref={menuRef}>
           <button
-            onClick={() => setShowProfileMenu(!showProfileMenu)}
-            className="flex items-center gap-2.5 p-1 pl-1.5 pr-2.5 bg-[#FAF9FC] hover:bg-[#E9DDF8]/50 border border-[#E9DDF8] rounded-xl transition-all shadow-soft cursor-pointer"
+            type="button"
+            onClick={() => setLangMenuOpen((v) => !v)}
+            aria-expanded={langMenuOpen}
+            aria-haspopup="listbox"
+            aria-label={`Choose language (Current: ${currentLangOption.name})`}
+            className="min-h-12 inline-flex items-center gap-2 px-3 sm:px-4 py-2 rounded-full bg-[#FBF7F0] hover:bg-[#EAF3E9] text-[#004526] font-bold text-sm sm:text-base border border-[#C0C9BF] cursor-pointer"
           >
-            <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#A879E8] to-[#E7D4AE] text-[#171923] flex items-center justify-center font-black text-xs shadow-soft">
-              {user?.full_name ? user.full_name.charAt(0).toUpperCase() : user?.email?.charAt(0).toUpperCase() || 'U'}
-            </div>
-            <div className="text-left hidden md:block">
-              <div className="text-xs font-bold text-[#171923] leading-tight truncate max-w-[130px]">
-                {user?.full_name || user?.email?.split('@')[0]}
-              </div>
-            </div>
-            <ChevronDown className="w-3 h-3 text-[#858392]" />
+            <Globe className="w-4 h-4 text-[#C85A32] shrink-0" aria-hidden="true" />
+            <span className="truncate max-w-[96px] sm:max-w-none">{currentLangOption.native}</span>
+            <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" />
           </button>
 
-          {showProfileMenu && (
-            <div className="absolute right-0 mt-2 w-60 bg-white border border-[#E9DDF8] rounded-2xl shadow-soft-lg py-2 z-50">
-              <div className="px-4 py-2.5 border-b border-[#E9DDF8] bg-[#FAF9FC]/60">
-                <div className="text-xs font-bold text-[#352447]">{user?.full_name || 'Healthcare Practitioner'}</div>
-                <div className="text-[11px] text-[#858392] truncate">{user?.email}</div>
-                <div className="text-[10px] font-bold text-[#A879E8] mt-1 capitalize tracking-wide">
-                  {user?.role?.replace('_', ' ')}
-                </div>
+          {langMenuOpen && (
+            <div
+              role="listbox"
+              aria-label="Supported languages"
+              className="absolute right-0 mt-2 w-72 sm:w-80 bg-white border border-[#C0C9BF] rounded-2xl shadow-lg p-3 z-50 text-[#18201B]"
+            >
+              <div className="px-2 pb-2 mb-2 border-b border-[#E6ECE5] text-xs font-bold uppercase tracking-wide text-[#47524B]">
+                Select Language (8 Languages)
               </div>
-              <button
-                onClick={() => {
-                  setActiveTab('profile');
-                  setShowProfileMenu(false);
-                }}
-                className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-[#171923] hover:bg-[#FAF9FC] text-left transition-colors cursor-pointer"
-              >
-                <UserIcon className="w-4 h-4 text-[#A879E8]" />
-                <span>Profile Details</span>
-              </button>
-              <button
-                onClick={() => {
-                  setActiveTab('settings');
-                  setShowProfileMenu(false);
-                }}
-                className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-[#171923] hover:bg-[#FAF9FC] text-left transition-colors cursor-pointer"
-              >
-                <Globe className="w-4 h-4 text-[#A879E8]" />
-                <span>Regional Settings</span>
-              </button>
-              <div className="my-1 border-t border-[#E9DDF8]" />
-              <button
-                onClick={() => {
-                  setShowProfileMenu(false);
-                  logout();
-                }}
-                className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-red-600 hover:bg-red-50 text-left transition-colors cursor-pointer"
-              >
-                <LogOut className="w-4 h-4 text-red-500" />
-                <span>Sign Out</span>
-              </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                {SUPPORTED_LANGUAGES.map((l) => {
+                  const active = lang === l.code;
+                  return (
+                    <button
+                      key={l.code}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onClick={() => {
+                        setLanguage(l.code);
+                        setLangMenuOpen(false);
+                      }}
+                      className={`min-h-12 px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-1.5 cursor-pointer ${
+                        active
+                          ? 'bg-[#EAF3E9] border-[#004526] text-[#004526] font-bold'
+                          : 'bg-[#FBF7F0] border-[#D6CFC2] text-[#18201B] hover:bg-[#EAF3E9]/60'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <span className="block text-base leading-snug truncate">{l.native}</span>
+                        <span className="block text-xs text-[#47524B]">{l.name}</span>
+                      </div>
+                      {active && <Check className="w-4 h-4 text-[#004526] shrink-0" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

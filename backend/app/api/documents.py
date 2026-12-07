@@ -9,6 +9,7 @@ from app.models.user import User, UserRole
 from app.models.patient import PatientProfile
 from app.models.document import MedicalDocument, Prescription, DischargeSummary, MedicalReport
 from app.models.medical_record import PatientHistory
+from app.models.milestone3 import FamilyMember
 from app.schemas.document import DocumentResponse
 from app.services.file_service import save_uploaded_file, delete_stored_file
 from app.services.audit_service import log_activity
@@ -31,6 +32,7 @@ def map_document_response(doc: MedicalDocument) -> DocumentResponse:
     return DocumentResponse(
         id=doc.id,
         patient_id=doc.patient_id,
+        family_member_id=doc.family_member_id,
         patient_name=doc.patient.full_name if doc.patient else "Unknown",
         uploaded_by_id=doc.uploaded_by_id,
         uploaded_by_name=uploaded_name,
@@ -49,6 +51,7 @@ def map_document_response(doc: MedicalDocument) -> DocumentResponse:
 @router.get("/", response_model=List[DocumentResponse])
 def list_documents(
     patient_id: Optional[int] = Query(None, description="Filter by patient ID"),
+    family_member_id: Optional[int] = Query(None, description="Filter by family member profile ID"),
     document_type: Optional[str] = Query(None, description="Filter by type: prescription, discharge_summary, medical_report, other"),
     search: Optional[str] = Query(None, description="Search title or filename"),
     current_user: User = Depends(get_current_user),
@@ -63,6 +66,9 @@ def list_documents(
         query = query.filter(MedicalDocument.patient_id == current_user.patient_profile.id)
     elif patient_id:
         query = query.filter(MedicalDocument.patient_id == patient_id)
+
+    if family_member_id is not None:
+        query = query.filter(MedicalDocument.family_member_id == family_member_id)
 
     if document_type:
         query = query.filter(MedicalDocument.document_type == document_type)
@@ -84,6 +90,7 @@ async def upload_document(
     title: str = Form(...),
     description: Optional[str] = Form(None),
     patient_id: Optional[int] = Form(None),
+    family_member_id: Optional[int] = Form(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -104,11 +111,25 @@ async def upload_document(
     if not patient:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target patient not found.")
 
+    if family_member_id is not None:
+        member = (
+            db.query(FamilyMember)
+            .filter(
+                FamilyMember.id == family_member_id,
+                FamilyMember.account_user_id == patient.user_id,
+                FamilyMember.is_active.is_(True),
+            )
+            .first()
+        )
+        if not member:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected family profile was not found.")
+
     # Save file securely
     stored_name, file_path, file_size = await save_uploaded_file(file)
 
     doc = MedicalDocument(
         patient_id=target_patient_id,
+        family_member_id=family_member_id,
         uploaded_by_id=current_user.id,
         document_type=document_type.lower().strip(),
         title=title.strip(),

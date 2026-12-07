@@ -171,3 +171,46 @@ def test_ai_dashboard_stats():
     assert "English" in data["supported_languages"]
     assert "Hindi" in data["supported_languages"]
     assert "Telugu" in data["supported_languages"]
+
+# 12. Test Simplification History Persistence
+def test_simplification_history_persistence():
+    token = get_auth_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    payload = {
+        "text": "Administer Amlodipine 5 mg PO once daily for hypertension.",
+        "target_language": "Hindi"
+    }
+    res = client.post("/api/ai/simplify", json=payload, headers=headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["id"] is not None
+    simp_id = data["id"]
+
+    # Verify listing
+    list_res = client.get("/api/ai/simplifications", headers=headers)
+    assert list_res.status_code == 200
+    items = list_res.json()
+    assert any(item["id"] == simp_id for item in items)
+
+    # Verify detail
+    detail_res = client.get(f"/api/ai/simplifications/{simp_id}", headers=headers)
+    assert detail_res.status_code == 200
+    assert detail_res.json()["id"] == simp_id
+    assert "Amlodipine" in detail_res.json()["original_text"]
+
+# 13. Test Translation Comparison API
+def test_translation_comparison_api():
+    token = get_auth_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    payload = {
+        "text": "Take Paracetamol 500 mg after food.",
+        "target_language": "Hindi",
+        "source_language": "English"
+    }
+    res = client.post("/api/ai/translate/compare", json=payload, headers=headers)
+    assert res.status_code == 200
+    comp = res.json()
+    assert "existing_service_translation" in comp
+    assert "openai_translation" in comp
+    assert "metrics" in comp
+    assert "recommendation" in comp

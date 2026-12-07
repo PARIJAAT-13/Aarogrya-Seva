@@ -15,6 +15,7 @@ class PatientRegisterRequest(BaseModel):
     preferred_language: str = Field(default="English") # English, Hindi, Telugu, Tamil, Kannada, Bengali
     emergency_contact: Optional[str] = None
     blood_group: Optional[str] = None
+    simple_mode: Optional[bool] = None
 
 class WorkerRegisterRequest(BaseModel):
     email: EmailStr
@@ -39,6 +40,7 @@ class UserSummary(BaseModel):
     is_active: bool
     full_name: Optional[str] = None
     preferred_language: Optional[str] = "English"
+    simple_mode: bool = False
     facility_or_village: Optional[str] = None
     profile_id: Optional[int] = None
 
@@ -60,6 +62,7 @@ class UpdateProfileRequest(BaseModel):
     qualification: Optional[str] = None
     emergency_contact: Optional[str] = None
     blood_group: Optional[str] = None
+    simple_mode: Optional[bool] = None
 
 class ChangePasswordRequest(BaseModel):
     current_password: str

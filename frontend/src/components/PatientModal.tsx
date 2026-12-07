@@ -116,7 +116,7 @@ export const PatientModal: React.FC<PatientModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#171923]/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#171923]/60">
       <div className="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-soft-lg border border-[#E9DDF8] max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between pb-4 border-b border-[#E9DDF8]">
           <div className="flex items-center gap-2.5">

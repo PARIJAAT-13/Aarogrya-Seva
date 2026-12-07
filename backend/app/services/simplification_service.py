@@ -328,18 +328,18 @@ class MedicalSimplifier:
         # Clean up any duplicated brackets
         simplified_working_text = re.sub(r'\[(.*?)\]', r'\1', simplified_working_text)
 
-        # Step 3: Handle target language translation if user requested Hindi or Telugu
+        # Step 3: Handle target language translation for all supported Indian languages
         final_simplified = simplified_working_text
         norm_target = target_lang.strip().capitalize()
-        
-        if norm_target in ["Hindi", "Telugu"]:
-            # Translate simplified text into target language
+
+        if norm_target in ["Hindi", "Telugu", "Marathi", "Gujarati", "Bengali", "Tamil", "Kannada"]:
             trans_res = MedicalTranslator.translate_medical_text(
                 text=simplified_working_text,
                 target_lang=norm_target,
                 source_lang="English"
             )
-            final_simplified = trans_res.get("translated_text", simplified_working_text)
+            if trans_res.get("status") not in ("Unsupported Language", "Translation Unavailable"):
+                final_simplified = trans_res.get("translated_text", simplified_working_text)
 
         engine_label = f"AarogyaSeva Clinical Lexicon (Fallback: {fallback_note})" if fallback_note else "AarogyaSeva Clinical Lexicon Engine"
         return {

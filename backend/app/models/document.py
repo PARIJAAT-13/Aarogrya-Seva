@@ -7,6 +7,7 @@ class MedicalDocument(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     patient_id = Column(Integer, ForeignKey("patient_profiles.id", ondelete="CASCADE"), nullable=False, index=True)
+    family_member_id = Column(Integer, ForeignKey("family_members.id", ondelete="SET NULL"), nullable=True, index=True)
     uploaded_by_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     document_type = Column(String(50), nullable=False, index=True) # prescription, discharge_summary, medical_report, other
     title = Column(String(255), nullable=False)

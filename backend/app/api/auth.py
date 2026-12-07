@@ -31,17 +31,17 @@ def get_user_summary(user: User, db: Session) -> UserSummary:
     if user.role == UserRole.PATIENT.value and user.patient_profile:
         full_name = user.patient_profile.full_name
         facility_or_village = f"{user.patient_profile.village}, {user.patient_profile.district}"
-        pref_lang = user.patient_profile.preferred_language
+        pref_lang = user.patient_profile.preferred_language or user.preferred_language
         profile_id = user.patient_profile.id
     elif user.role == UserRole.HEALTHCARE_WORKER.value and user.worker_profile:
         full_name = user.worker_profile.full_name
         facility_or_village = user.worker_profile.healthcare_facility
-        pref_lang = user.worker_profile.preferred_language
+        pref_lang = user.worker_profile.preferred_language or user.preferred_language
         profile_id = user.worker_profile.id
     elif user.role == UserRole.ADMIN.value:
         full_name = "Administrator"
         facility_or_village = "Central Health Directorate"
-        pref_lang = "English"
+        pref_lang = getattr(user, "preferred_language", "English") or "English"
 
     return UserSummary(
         id=user.id,
@@ -50,6 +50,7 @@ def get_user_summary(user: User, db: Session) -> UserSummary:
         is_active=user.is_active,
         full_name=full_name,
         preferred_language=pref_lang,
+        simple_mode=bool(getattr(user, "simple_mode", False)),
         facility_or_village=facility_or_village,
         profile_id=profile_id,
     )
@@ -216,7 +217,13 @@ def update_profile(
         if payload.address is not None: w.address = payload.address
         if payload.healthcare_facility is not None: w.healthcare_facility = payload.healthcare_facility
         if payload.designation is not None: w.designation = payload.designation
+        if payload.emergency_contact is not None: w.emergency_contact = payload.emergency_contact if hasattr(w, "emergency_contact") else None
         if payload.qualification is not None: w.qualification = payload.qualification
+
+    if payload.preferred_language is not None:
+        current_user.preferred_language = payload.preferred_language
+    if payload.simple_mode is not None:
+        current_user.simple_mode = payload.simple_mode
     
     db.commit()
     db.refresh(current_user)

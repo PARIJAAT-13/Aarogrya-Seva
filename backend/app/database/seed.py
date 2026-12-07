@@ -14,6 +14,8 @@ logger = logging.getLogger("uvicorn.error")
 
 def seed_database(db: Session):
     """Seed initial demonstration data if database is empty."""
+    from app.database.seed_milestone3 import ensure_milestone3_columns
+    ensure_milestone3_columns(db.get_bind())
     admin_exists = db.query(User).filter(User.email == "admin@ruralhealth.org").first()
     if admin_exists:
         return

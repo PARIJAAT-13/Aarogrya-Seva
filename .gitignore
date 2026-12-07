@@ -69,3 +69,10 @@ htmlcov/
 *.swp
 *.swo
 
+# Android TWA builds & signing keys (never commit private keys or binaries)
+*.keystore
+*.jks
+android-twa/twa-project/
+output/
+
+

@@ -29,13 +29,13 @@ def get_dashboard_stats(
     patient_id = current_user.patient_profile.id if is_patient and current_user.patient_profile else None
 
     # Total counts
-    if is_patient and patient_id:
-        total_patients = 1
+    if is_patient:
+        total_patients = 1 if patient_id else 0
         total_workers = db.query(HealthcareWorkerProfile).count()
-        total_docs = db.query(MedicalDocument).filter(MedicalDocument.patient_id == patient_id).count()
-        total_prescriptions = db.query(Prescription).filter(Prescription.patient_id == patient_id).count()
-        total_discharge = db.query(DischargeSummary).filter(DischargeSummary.patient_id == patient_id).count()
-        total_reports = db.query(MedicalReport).filter(MedicalReport.patient_id == patient_id).count()
+        total_docs = db.query(MedicalDocument).filter(MedicalDocument.patient_id == patient_id).count() if patient_id else 0
+        total_prescriptions = db.query(Prescription).filter(Prescription.patient_id == patient_id).count() if patient_id else 0
+        total_discharge = db.query(DischargeSummary).filter(DischargeSummary.patient_id == patient_id).count() if patient_id else 0
+        total_reports = db.query(MedicalReport).filter(MedicalReport.patient_id == patient_id).count() if patient_id else 0
     else:
         total_patients = db.query(PatientProfile).count()
         total_workers = db.query(HealthcareWorkerProfile).count()
@@ -51,8 +51,8 @@ def get_dashboard_stats(
         MedicalDocument.document_type,
         func.count(MedicalDocument.id)
     )
-    if is_patient and patient_id:
-        doc_query = doc_query.filter(MedicalDocument.patient_id == patient_id)
+    if is_patient:
+        doc_query = doc_query.filter(MedicalDocument.patient_id == (patient_id or -1))
     doc_counts = doc_query.group_by(MedicalDocument.document_type).all()
 
     color_map = {
@@ -131,8 +131,8 @@ def get_dashboard_stats(
 
     # Recent documents
     docs_query = db.query(MedicalDocument).order_by(MedicalDocument.created_at.desc())
-    if is_patient and patient_id:
-        docs_query = docs_query.filter(MedicalDocument.patient_id == patient_id)
+    if is_patient:
+        docs_query = docs_query.filter(MedicalDocument.patient_id == (patient_id or -1))
     recent_docs_records = docs_query.limit(6).all()
 
     recent_documents = []

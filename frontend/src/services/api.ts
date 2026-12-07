@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
+export const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
 
 export const getToken = (): string | null => {
   return localStorage.getItem('aarogya_token');
@@ -94,9 +94,10 @@ export const api = {
   toggleWorkerStatus: (id: number) => request<any>(`/healthcare-workers/${id}/toggle-status`, { method: 'PATCH' }),
 
   // Medical Documents
-  listDocuments: (params: { patient_id?: number; document_type?: string; search?: string } = {}) => {
+  listDocuments: (params: { patient_id?: number; family_member_id?: number; document_type?: string; search?: string } = {}) => {
     const q = new URLSearchParams();
     if (params.patient_id) q.append('patient_id', params.patient_id.toString());
+    if (params.family_member_id) q.append('family_member_id', params.family_member_id.toString());
     if (params.document_type) q.append('document_type', params.document_type);
     if (params.search) q.append('search', params.search);
     return request<any>(`/medical-documents/?${q.toString()}`);
@@ -134,10 +135,11 @@ export const api = {
   getMedicalReport: (id: number) => request<any>(`/medical-reports/${id}`),
 
   // Medical Records
-  listMedicalRecords: (patientId?: number, recordType?: string) => {
+  listMedicalRecords: (patientId?: number, recordType?: string, familyMemberId?: number) => {
     const q = new URLSearchParams();
     if (patientId) q.append('patient_id', patientId.toString());
     if (recordType) q.append('record_type', recordType);
+    if (familyMemberId) q.append('family_member_id', familyMemberId.toString());
     return request<any>(`/medical-records/?${q.toString()}`);
   },
   createMedicalRecord: (data: any) => request<any>('/medical-records/', { method: 'POST', body: JSON.stringify(data) }),
@@ -166,7 +168,7 @@ export const api = {
   getActivityLogs: (limit = 50) => request<any>(`/users/activity-logs?limit=${limit}`),
 
   // =========================================================================
-  // MILESTONE 2: AI MEDICAL ASSISTANT ENDPOINTS
+  // AI MEDICAL ASSISTANT ENDPOINTS
   // =========================================================================
   extractDocumentText: (formData: FormData) =>
     request<any>('/ai/extract-text', { method: 'POST', body: formData }),
@@ -190,12 +192,28 @@ export const api = {
 
   getTranslation: (id: number) => request<any>(`/ai/translations/${id}`),
 
+  compareTranslations: (data: {
+    text: string;
+    target_language: string;
+    source_language?: string;
+  }) => request<any>('/ai/translate/compare', { method: 'POST', body: JSON.stringify(data) }),
+
   simplifyMedicalText: (data: {
     text: string;
     target_language?: string;
     patient_id?: number;
     document_id?: number;
   }) => request<any>('/ai/simplify', { method: 'POST', body: JSON.stringify(data) }),
+
+  listSimplifications: (params: { patient_id?: number; document_id?: number; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.patient_id) q.append('patient_id', params.patient_id.toString());
+    if (params.document_id) q.append('document_id', params.document_id.toString());
+    if (params.limit) q.append('limit', params.limit.toString());
+    return request<any>(`/ai/simplifications?${q.toString()}`);
+  },
+
+  getSimplification: (id: number) => request<any>(`/ai/simplifications/${id}`),
 
   extractEntities: (data: {
     text: string;
@@ -221,6 +239,12 @@ export const api = {
   },
 
   getSymptomDetail: (id: number) => request<any>(`/ai/symptoms/${id}`),
+
+  explainSymptom: (data: { symptom_name: string; language?: string }) =>
+    request<any>('/ai/symptoms/explain', { method: 'POST', body: JSON.stringify(data) }),
+
+  getGuidance: (data: { clinical_context: string; language?: string }) =>
+    request<any>('/ai/guidance', { method: 'POST', body: JSON.stringify(data) }),
 
   listKnowledgeBase: (params: { query?: string; category?: string } = {}) => {
     const q = new URLSearchParams();
@@ -248,5 +272,118 @@ export const api = {
   },
 
   getAIDashboardStats: () => request<any>('/ai/stats'),
+
+  // =========================================================================
+  // FAMILY PROFILES
+  // =========================================================================
+  listFamilyMembers: (includeInactive = false) =>
+    request<any>(`/family/?include_inactive=${includeInactive}`),
+  createFamilyMember: (data: any) =>
+    request<any>('/family/', { method: 'POST', body: JSON.stringify(data) }),
+  updateFamilyMember: (id: number, data: any) =>
+    request<any>(`/family/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deactivateFamilyMember: (id: number) =>
+    request<any>(`/family/${id}`, { method: 'DELETE' }),
+
+  // =========================================================================
+  // ASHA & HEALTHCARE WORKER MODE
+  // =========================================================================
+  listAssignedPatients: (search?: string) => {
+    const q = new URLSearchParams();
+    if (search) q.append('search', search);
+    return request<any>(`/asha/patients?${q.toString()}`);
+  },
+  getAssignedPatientSummary: (patientId: number) =>
+    request<any>(`/asha/patients/${patientId}/summary`),
+  listFollowUpNotes: (patientId?: number) => {
+    const q = patientId ? `?patient_id=${patientId}` : '';
+    return request<any>(`/asha/follow-ups${q}`);
+  },
+  createFollowUpNote: (data: any) =>
+    request<any>('/asha/follow-ups', { method: 'POST', body: JSON.stringify(data) }),
+  listWorkerAssignments: () => request<any>('/asha/assignments'),
+  assignWorkerToPatient: (data: any) =>
+    request<any>('/asha/assignments', { method: 'POST', body: JSON.stringify(data) }),
+  listMyWorkerConsents: () => request<any>('/asha/consent'),
+  updateMyWorkerConsent: (data: { worker_user_id: number; consent_status: 'granted' | 'revoked'; notes?: string }) =>
+    request<any>('/asha/consent', { method: 'POST', body: JSON.stringify(data) }),
+
+  // =========================================================================
+  // SEVAK MULTILINGUAL ASSISTANT
+  // =========================================================================
+  sevakChat: (data: { message: string; language: string; conversation_id?: number; family_member_id?: number | null }) =>
+    request<any>('/sevak/chat', { method: 'POST', body: JSON.stringify(data) }),
+  listSevakConversations: (familyMemberId?: number) => {
+    const q = familyMemberId ? `?family_member_id=${familyMemberId}` : '';
+    return request<any>(`/sevak/conversations${q}`);
+  },
+  listSevakMessages: (conversationId: number) =>
+    request<any>(`/sevak/conversations/${conversationId}/messages`),
+  deleteSevakConversation: (conversationId: number) =>
+    request<any>(`/sevak/conversations/${conversationId}`, { method: 'DELETE' }),
+
+  // =========================================================================
+  // MEDICATION & APPOINTMENT REMINDERS
+  // =========================================================================
+  listMedicationReminders: (params: { family_member_id?: number; include_inactive?: boolean } = {}) => {
+    const q = new URLSearchParams();
+    if (params.family_member_id) q.append('family_member_id', params.family_member_id.toString());
+    if (params.include_inactive) q.append('include_inactive', 'true');
+    return request<any>(`/reminders/medications?${q.toString()}`);
+  },
+  createMedicationReminder: (data: any) =>
+    request<any>('/reminders/medications', { method: 'POST', body: JSON.stringify(data) }),
+  updateMedicationReminder: (id: number, data: any) =>
+    request<any>(`/reminders/medications/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  stopMedicationReminder: (id: number) =>
+    request<any>(`/reminders/medications/${id}`, { method: 'DELETE' }),
+  logMedicationAction: (id: number, data: { scheduled_date: string; scheduled_time: string; action: 'taken' | 'skipped' | 'dismissed'; client_sync_id?: string }) =>
+    request<any>(`/reminders/medications/${id}/action`, { method: 'POST', body: JSON.stringify(data) }),
+
+  listAppointmentReminders: (params: { family_member_id?: number; status_filter?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (params.family_member_id) q.append('family_member_id', params.family_member_id.toString());
+    if (params.status_filter) q.append('status_filter', params.status_filter);
+    return request<any>(`/reminders/appointments?${q.toString()}`);
+  },
+  createAppointmentReminder: (data: any) =>
+    request<any>('/reminders/appointments', { method: 'POST', body: JSON.stringify(data) }),
+  updateAppointmentReminder: (id: number, data: any) =>
+    request<any>(`/reminders/appointments/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  cancelAppointmentReminder: (id: number) =>
+    request<any>(`/reminders/appointments/${id}`, { method: 'DELETE' }),
+
+  // =========================================================================
+  // VERIFIED LOCAL HEALTH RESOURCES
+  // =========================================================================
+  searchHealthResources: (params: {
+    query?: string;
+    area?: string;
+    district?: string;
+    state?: string;
+    resource_type?: string;
+    verified_only?: boolean;
+    include_inactive?: boolean;
+    latitude?: number;
+    longitude?: number;
+  } = {}) => {
+    const q = new URLSearchParams();
+    if (params.query) q.append('query', params.query);
+    if (params.area) q.append('area', params.area);
+    if (params.district) q.append('district', params.district);
+    if (params.state) q.append('state', params.state);
+    if (params.resource_type) q.append('resource_type', params.resource_type);
+    if (params.verified_only) q.append('verified_only', 'true');
+    if (params.include_inactive) q.append('include_inactive', 'true');
+    if (params.latitude !== undefined) q.append('latitude', params.latitude.toString());
+    if (params.longitude !== undefined) q.append('longitude', params.longitude.toString());
+    return request<any>(`/resources/?${q.toString()}`);
+  },
+  createHealthResource: (data: any) =>
+    request<any>('/resources/', { method: 'POST', body: JSON.stringify(data) }),
+  updateHealthResource: (id: number, data: any) =>
+    request<any>(`/resources/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  verifyHealthResource: (id: number, data: { verification_status: 'verified' | 'unverified' | 'needs_review'; last_verified_date?: string }) =>
+    request<any>(`/resources/${id}/verify`, { method: 'PATCH', body: JSON.stringify(data) }),
 };
 

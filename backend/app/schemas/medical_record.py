@@ -4,6 +4,7 @@ from pydantic import BaseModel
 
 class MedicalRecordCreate(BaseModel):
     patient_id: int
+    family_member_id: Optional[int] = None
     record_type: str # General Checkup, Follow-up, Antenatal Care, Immunization, Emergency
     diagnosis_summary: str
     symptoms: str
@@ -15,6 +16,7 @@ class MedicalRecordCreate(BaseModel):
 class MedicalRecordResponse(BaseModel):
     id: int
     patient_id: int
+    family_member_id: Optional[int] = None
     patient_name: Optional[str] = None
     recorded_by_id: Optional[int] = None
     recorded_by_name: Optional[str] = None

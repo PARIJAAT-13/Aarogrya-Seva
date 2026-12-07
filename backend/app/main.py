@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.database.session import engine, SessionLocal, Base
 from app.database.seed import seed_database
 from app.database.seed_ai import seed_ai_engine_data
+from app.database.seed_milestone3 import ensure_milestone3_columns, seed_milestone3_data
 import app.models # Ensure all models are registered
 
 # Import all API routers
@@ -22,16 +23,23 @@ from app.api.medical_records import router as medical_records_router
 from app.api.content import router as content_router
 from app.api.users import router as users_router
 from app.api.ai_engine import router as ai_router
+from app.api.family import router as family_router
+from app.api.asha import router as asha_router
+from app.api.sevak import router as sevak_router
+from app.api.reminders import router as reminders_router
+from app.api.resources import router as resources_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: ensure tables exist and seed demo data
     try:
         Base.metadata.create_all(bind=engine)
+        ensure_milestone3_columns(engine)
         db = SessionLocal()
         try:
             seed_database(db)
             seed_ai_engine_data(db)
+            seed_milestone3_data(db)
         finally:
             db.close()
     except Exception as e:
@@ -71,6 +79,11 @@ app.include_router(medical_records_router, prefix=settings.API_V1_STR)
 app.include_router(content_router, prefix=settings.API_V1_STR)
 app.include_router(users_router, prefix=settings.API_V1_STR)
 app.include_router(ai_router, prefix=settings.API_V1_STR)
+app.include_router(family_router, prefix=settings.API_V1_STR)
+app.include_router(asha_router, prefix=settings.API_V1_STR)
+app.include_router(sevak_router, prefix=settings.API_V1_STR)
+app.include_router(reminders_router, prefix=settings.API_V1_STR)
+app.include_router(resources_router, prefix=settings.API_V1_STR)
 
 @app.get("/")
 def root():

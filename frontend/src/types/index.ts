@@ -7,6 +7,7 @@ export interface UserSummary {
   is_active: boolean;
   full_name?: string;
   preferred_language?: string;
+  simple_mode?: boolean;
   facility_or_village?: string;
   profile_id?: number;
 }
@@ -52,6 +53,7 @@ export interface HealthcareWorker {
 export interface MedicalDocument {
   id: number;
   patient_id: number;
+  family_member_id?: number | null;
   patient_name?: string;
   uploaded_by_id?: number;
   uploaded_by_name?: string;
@@ -209,7 +211,7 @@ export interface AdminUser {
 }
 
 // =========================================================================
-// MILESTONE 2: AI MEDICAL ASSISTANT TYPES
+// AI MEDICAL ASSISTANT TYPES
 // =========================================================================
 
 export interface TextExtractionResult {
@@ -250,15 +252,60 @@ export interface SimplifiedTermItem {
 }
 
 export interface SimplificationResult {
+  id?: number;
+  patient_id?: number | null;
+  document_id?: number | null;
   original_text: string;
   simplified_text: string;
   target_language: string;
   identified_terms: SimplifiedTermItem[];
   preserved_elements: {
-    medications: string[];
-    dosages: string[];
+    medications?: string[];
+    dosages?: string[];
+    [key: string]: string[] | undefined;
   };
   medical_disclaimer: string;
+  ai_engine?: string;
+  uncertain_flags?: string[];
+  created_at?: string;
+}
+
+export interface SimplificationRecord {
+  id: number;
+  patient_id?: number | null;
+  patient_name?: string | null;
+  document_id?: number | null;
+  document_title?: string | null;
+  target_language: string;
+  original_text: string;
+  simplified_text: string;
+  identified_terms: SimplifiedTermItem[];
+  preserved_elements: {
+    medications?: string[];
+    dosages?: string[];
+    [key: string]: string[] | undefined;
+  };
+  uncertain_flags: string[];
+  ai_engine: string;
+  created_at: string;
+}
+
+export interface TranslationComparisonResult {
+  original_text: string;
+  target_language: string;
+  existing_service_translation: string;
+  openai_translation: string;
+  metrics: {
+    original_dosages_found?: string[];
+    existing_service_dosage_preservation?: string;
+    openai_dosage_preservation?: string;
+    length_comparison?: {
+      existing_length: number;
+      openai_length: number;
+    };
+    [key: string]: any;
+  };
+  recommendation: string;
 }
 
 export interface MedicationEntity {
@@ -357,5 +404,179 @@ export interface AIDashboardStats {
   knowledge_base_article_count: number;
   symptom_topics_count: number;
 }
+
+export interface SymptomExplainResult {
+  symptom_name: string;
+  language: string;
+  explanation: string;
+  possible_associated_conditions: string[];
+  preventive_and_self_care_measures: string[];
+  red_flag_warning_signs: string[];
+  when_to_see_doctor: string;
+  medical_disclaimer: string;
+  ai_engine?: string;
+  ai_generated?: boolean;
+}
+
+export interface FamilyMember {
+  id: number;
+  account_user_id: number;
+  full_name: string;
+  relationship_type: string;
+  date_of_birth?: string | null;
+  gender: string;
+  blood_group?: string | null;
+  village?: string | null;
+  preferred_language: string;
+  is_dependent: boolean;
+  guardian_consent_given: boolean;
+  notes?: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface AssignedPatientOverview {
+  id: number;
+  user_id: number;
+  full_name: string;
+  phone_number: string;
+  gender: string;
+  village: string;
+  district: string;
+  state: string;
+  preferred_language: string;
+  consent_status: string;
+  documents_count: number;
+  records_count: number;
+  last_follow_up_date?: string | null;
+}
+
+export interface WorkerFollowUpNote {
+  id: number;
+  worker_user_id?: number | null;
+  worker_name?: string | null;
+  patient_id: number;
+  patient_name?: string | null;
+  visit_date: string;
+  visit_type: string;
+  vitals_summary?: string | null;
+  follow_up_notes: string;
+  next_visit_date?: string | null;
+  created_at: string;
+}
+
+export interface SevakStructuredReply {
+  summary: string;
+  bullets: string[];
+  general_info: string;
+  urgent_flag: boolean;
+  urgent_guidance_title: string;
+  urgent_guidance_points: string[];
+  urgent_guidance_note: string;
+  next_step_text: string;
+  next_step_tab?: string | null;
+  ai_engine: string;
+  disclaimer: string;
+  ai_generated: boolean;
+}
+
+export interface SevakMessage {
+  id: number;
+  conversation_id: number;
+  sender: 'user' | 'sevak';
+  content: string;
+  structured?: SevakStructuredReply | null;
+  urgent_flag: boolean;
+  ai_engine: string;
+  created_at: string;
+}
+
+export interface SevakConversation {
+  id: number;
+  user_id: number;
+  family_member_id?: number | null;
+  language: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MedicationReminderLog {
+  id: number;
+  reminder_id: number;
+  scheduled_date: string;
+  scheduled_time: string;
+  action: 'taken' | 'skipped' | 'dismissed';
+  acted_at: string;
+}
+
+export interface MedicationReminder {
+  id: number;
+  user_id: number;
+  patient_id?: number | null;
+  family_member_id?: number | null;
+  family_member_name?: string | null;
+  medicine_name: string;
+  dose_text: string;
+  schedule_times: string[];
+  frequency_label: string;
+  start_date: string;
+  end_date?: string | null;
+  instruction_source: string;
+  notes?: string | null;
+  is_active: boolean;
+  duplicate_warning?: string | null;
+  safety_note: string;
+  today_logs: MedicationReminderLog[];
+  created_at: string;
+}
+
+export interface AppointmentReminder {
+  id: number;
+  user_id: number;
+  patient_id?: number | null;
+  family_member_id?: number | null;
+  family_member_name?: string | null;
+  appointment_type: string;
+  title: string;
+  appointment_date: string;
+  appointment_time: string;
+  timezone_name: string;
+  location_or_facility?: string | null;
+  notes?: string | null;
+  status: 'upcoming' | 'completed' | 'missed' | 'cancelled';
+  booking_notice: string;
+  created_at: string;
+}
+
+export interface LocalHealthResource {
+  id: number;
+  name: string;
+  resource_type:
+    | 'government_hospital'
+    | 'phc'
+    | 'clinic'
+    | 'pharmacy'
+    | 'emergency_contact'
+    | 'public_health_service';
+  address?: string | null;
+  village_or_area: string;
+  district: string;
+  state: string;
+  pincode?: string | null;
+  phone_number?: string | null;
+  opening_hours?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  source_name: string;
+  verification_status: 'unverified' | 'verified' | 'needs_review';
+  verified_at?: string | null;
+  last_verified_date?: string | null;
+  is_active: boolean;
+  disclaimer_note: string;
+  created_at: string;
+  updated_at: string;
+}
+
 
 

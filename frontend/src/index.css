@@ -2,38 +2,116 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-  color: #171923;
-  background-color: #FAF9FC;
+@layer base {
+  html {
+    font-size: 16px;
+    color-scheme: light;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #FBF7F0;
+    color: #18201B;
+    font-family:
+      'Noto Sans',
+      'Noto Sans Devanagari',
+      'Noto Sans Telugu',
+      'Noto Sans Gujarati',
+      'Noto Sans Bengali',
+      'Noto Sans Tamil',
+      'Noto Sans Kannada',
+      system-ui,
+      -apple-system,
+      sans-serif;
+    font-size: 16px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family:
+      'Alata',
+      'Noto Sans',
+      'Noto Sans Devanagari',
+      'Noto Sans Telugu',
+      'Noto Sans Gujarati',
+      'Noto Sans Bengali',
+      'Noto Sans Tamil',
+      'Noto Sans Kannada',
+      system-ui,
+      sans-serif;
+    color: #18201B;
+  }
+
+  button, a, input, select, textarea {
+    transition-property: color, background-color, border-color, opacity;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #C85A32;
+    outline-offset: 2px;
+  }
 }
 
-body {
-  margin: 0;
-  min-height: 100vh;
-  background-color: #FAF9FC;
-  color: #171923;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Low-Literacy / Simple Mode enhancements */
+html.simple-mode {
+  font-size: 18px;
+}
+
+html.simple-mode body {
+  font-size: 18px;
+  line-height: 1.75;
+}
+
+html.simple-mode .simple-hide {
+  display: none !important;
+}
+
+html.simple-mode button,
+html.simple-mode a,
+html.simple-mode input,
+html.simple-mode select {
+  min-height: 52px;
+}
+
+.font-mono {
+  font-family: 'Red Hat Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 ::selection {
-  background-color: #E9DDF8;
-  color: #352447;
+  background-color: #EAF3E9;
+  color: #004526;
 }
 
-/* Custom scrollbar matching unique identity palette */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #FAF9FC;
+  background: #FBF7F0;
 }
 ::-webkit-scrollbar-thumb {
-  background: #E9DDF8;
+  background: #C0C9BF;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #A879E8;
+  background: #004526;
 }

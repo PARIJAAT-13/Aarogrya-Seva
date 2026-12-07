@@ -4,59 +4,88 @@ import {
   Search,
   AlertTriangle,
   HeartPulse,
-  ShieldAlert,
-  HelpCircle,
-  ChevronRight,
-  X,
-  RefreshCw,
   PhoneCall,
-  Sparkles,
   BookOpen,
   Info,
+  RefreshCw,
+  CheckCircle2,
+  X,
+  ArrowRight,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { SymptomSummaryItem, SymptomDetail } from '../../types';
+import { useAuth } from '../../context/AuthContext';
+import {
+  SymptomSummaryItem,
+  SymptomDetail,
+  SymptomExplainResult,
+} from '../../types';
+import { normalizeAppLanguage, UI_COPY } from '../../utils/uiText';
+import { SpeakButton } from '../../components/SpeakGuide';
+
+const COMMON_SYMPTOM_CHIPS = [
+  'Fever & Chills',
+  'Cough & Sore Throat',
+  'Stomach Pain',
+  'Headache',
+  'Skin Rash',
+];
 
 export const SymptomExplorerPage: React.FC = () => {
-  const [symptoms, setSymptoms] = useState<SymptomSummaryItem[]>([]);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [language, setLanguage] = useState<'English' | 'Hindi' | 'Telugu'>('English');
-  const [loading, setLoading] = useState(false);
+  const { selectedLanguage } = useAuth();
+  const appLang = normalizeAppLanguage(selectedLanguage);
+  const disclaimerText = UI_COPY[appLang].disclaimer;
 
-  // Selected symptom detail modal
+  const [symptomInput, setSymptomInput] = useState('');
+  const [explainResult, setExplainResult] = useState<SymptomExplainResult | null>(null);
+  const [isExplaining, setIsExplaining] = useState(false);
+  const [explainError, setExplainError] = useState<string | null>(null);
+
+  // Reference symptom topics list
+  const [symptoms, setSymptoms] = useState<SymptomSummaryItem[]>([]);
+  const [loadingList, setLoadingList] = useState(false);
   const [selectedSymptomId, setSelectedSymptomId] = useState<number | null>(null);
   const [symptomDetail, setSymptomDetail] = useState<SymptomDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
-  const categories = [
-    'All',
-    'General',
-    'Cardiovascular',
-    'Respiratory',
-    'Digestive',
-    'Neurological',
-    'Endocrine / Diabetes',
-    'Musculoskeletal',
-  ];
-
   useEffect(() => {
-    fetchSymptoms();
-  }, [searchQuery, selectedCategory, language]);
+    fetchSymptomsList();
+  }, [appLang]);
 
-  const fetchSymptoms = async () => {
+  const fetchSymptomsList = async () => {
     try {
-      setLoading(true);
-      const params: any = { language };
-      if (searchQuery.trim()) params.query = searchQuery.trim();
-      if (selectedCategory !== 'All') params.category = selectedCategory;
-
-      const data = await api.listSymptoms(params);
-      setSymptoms(data);
-    } catch (err: any) {
-      console.error('Failed to load symptoms:', err);
+      setLoadingList(true);
+      const data = await api.listSymptoms({ language: appLang });
+      setSymptoms(data || []);
+    } catch (err) {
+      console.error('Failed to load symptom topics:', err);
     } finally {
-      setLoading(false);
+      setLoadingList(false);
+    }
+  };
+
+  const handleAskSymptom = async (topicOverride?: string) => {
+    const queryText = (topicOverride ?? symptomInput).trim();
+    if (!queryText) {
+      setExplainError('Please type how you are feeling or tap one of the common symptoms.');
+      return;
+    }
+
+    if (topicOverride) {
+      setSymptomInput(topicOverride);
+    }
+
+    try {
+      setIsExplaining(true);
+      setExplainError(null);
+      const result = await api.explainSymptom({
+        symptom_name: queryText,
+        language: appLang,
+      });
+      setExplainResult(result);
+    } catch (err: any) {
+      setExplainError(err?.message || 'Could not load symptom guidance right now. Please try again.');
+    } finally {
+      setIsExplaining(false);
     }
   };
 
@@ -66,286 +95,365 @@ export const SymptomExplorerPage: React.FC = () => {
       setLoadingDetail(true);
       const data = await api.getSymptomDetail(id);
       setSymptomDetail(data);
-    } catch (err: any) {
-      console.error('Failed to load symptom detail:', err);
+    } catch (err) {
+      console.error('Failed to load symptom guide:', err);
     } finally {
       setLoadingDetail(false);
     }
   };
 
-  const handleCloseDetail = () => {
-    setSelectedSymptomId(null);
-    setSymptomDetail(null);
-  };
-
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold text-obsidian">Symptom Explorer & Clinical Guidance</h1>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold border border-emerald-200">
-              Verified Health Awareness
-            </span>
-          </div>
-          <p className="text-xs sm:text-sm text-muted-grey mt-0.5">
-            Verified reference information on common symptoms, self-care measures, associated conditions, and emergency warning signs.
+      {/* Page Header */}
+      <header className="space-y-1.5">
+        <h1 className="text-2xl sm:text-3xl font-heading text-[#18201B]">
+          Ask About a Symptom
+        </h1>
+        <p className="text-base text-[#47524B]">
+          Learn what a symptom may mean, safe self-care steps at home, and when to see a clinic doctor.
+        </p>
+      </header>
+
+      {/* Main Symptom Prompt Card */}
+      <section
+        aria-labelledby="symptom-prompt-heading"
+        className="bg-white border border-[#C0C9BF] rounded-2xl p-6 space-y-5"
+      >
+        <div className="space-y-2">
+          <h2 id="symptom-prompt-heading" className="text-xl sm:text-2xl font-heading text-[#18201B]">
+            What are you feeling today?
+          </h2>
+          <p className="text-base text-[#47524B]">
+            Type your symptom below or tap a common topic.
           </p>
         </div>
 
-        {/* Language selector */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-muted-grey">Language:</span>
-          <div className="inline-flex rounded-lg border border-lavender-200 p-0.5 bg-porcelain">
-            {(['English', 'Hindi', 'Telugu'] as const).map((lang) => (
-              <button
-                key={lang}
-                type="button"
-                onClick={() => setLanguage(lang)}
-                className={`px-3 py-1 text-xs font-semibold rounded-md transition-all ${
-                  language === lang
-                    ? 'bg-plum text-white shadow-sm'
-                    : 'text-muted-grey hover:text-obsidian'
-                }`}
-              >
-                {lang === 'Hindi' ? 'हिन्दी' : lang === 'Telugu' ? 'తెలుగు' : 'English'}
-              </button>
-            ))}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleAskSymptom();
+          }}
+          className="flex flex-col sm:flex-row gap-3"
+        >
+          <div className="relative flex-1">
+            <Search className="w-5 h-5 text-[#47524B] absolute left-4 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <label htmlFor="symptom-ask-input" className="sr-only">
+              Describe what symptom you are feeling
+            </label>
+            <input
+              id="symptom-ask-input"
+              type="text"
+              value={symptomInput}
+              onChange={(e) => setSymptomInput(e.target.value)}
+              placeholder="For example: Fever since yesterday, headache, or cough..."
+              className="w-full min-h-12 pl-12 pr-4 py-3 text-base bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={isExplaining}
+            className="min-h-12 inline-flex items-center justify-center gap-2 px-6 py-3 text-base font-semibold text-white bg-[#004526] hover:bg-[#1B5E3A] rounded-xl shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            {isExplaining ? (
+              <>
+                <RefreshCw className="w-5 h-5 animate-spin" aria-hidden="true" />
+                <span>Checking...</span>
+              </>
+            ) : (
+              <>
+                <HeartPulse className="w-5 h-5" aria-hidden="true" />
+                <span>Get Guidance</span>
+              </>
+            )}
+          </button>
+        </form>
+
+        {/* Tappable Common Symptom Chips */}
+        <div className="space-y-2">
+          <span className="block text-sm font-semibold text-[#47524B]">
+            Common symptoms:
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {COMMON_SYMPTOM_CHIPS.map((chip) => {
+              const active = symptomInput.toLowerCase() === chip.toLowerCase();
+              return (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => handleAskSymptom(chip)}
+                  className={`min-h-12 px-4 py-2 rounded-full text-base font-medium border cursor-pointer ${
+                    active
+                      ? 'bg-[#004526] text-white border-[#004526]'
+                      : 'bg-[#F8FAF4] text-[#18201B] border-[#C0C9BF] hover:bg-[#EAF3E9]'
+                  }`}
+                >
+                  {chip}
+                </button>
+              );
+            })}
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Prominent Educational & Non-Diagnostic Disclaimer */}
-      <div className="p-4 bg-blue-50/80 border border-blue-200 rounded-xl flex items-start gap-3">
-        <Info className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
-        <div className="text-xs text-blue-900 leading-relaxed">
-          <strong className="font-semibold text-blue-950">Educational Health Awareness Only:</strong> This module provides general symptom education and verified clinical guidelines. It does NOT diagnose medical conditions or replace formal consultation with a qualified doctor. If you experience severe symptoms, contact emergency medical services (108) or visit the nearest Primary Health Centre immediately.
-        </div>
-      </div>
-
-      {/* Search and Filters Bar */}
-      <div className="bg-white rounded-xl border border-lavender-200 p-4 shadow-sm space-y-3">
-        <div className="relative">
-          <Search className="w-4 h-4 text-muted-grey absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search symptoms by name or keywords (e.g. fever, headache, chest pain, దగ్గు, बुखार)..."
-            className="w-full text-xs pl-9 pr-4 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid text-obsidian"
-          />
-        </div>
-
-        {/* Category Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-all ${
-                selectedCategory === cat
-                  ? 'bg-plum text-white shadow-sm'
-                  : 'bg-porcelain text-muted-grey hover:text-obsidian border border-lavender-200'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Symptoms Grid */}
-      {loading ? (
-        <div className="py-12 text-center text-xs text-muted-grey">
-          <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-orchid" />
-          Loading symptom reference data...
-        </div>
-      ) : symptoms.length === 0 ? (
-        <div className="bg-white rounded-xl border border-lavender-200 p-8 text-center text-muted-grey space-y-2">
-          <Activity className="w-8 h-8 mx-auto text-lavender-300" />
-          <p className="text-sm font-semibold text-obsidian">No symptoms found</p>
-          <p className="text-xs">Try searching for another symptom or clearing the category filter.</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {symptoms.map((s) => {
-            const displayName =
-              language === 'Hindi' && s.symptom_name_hi
-                ? s.symptom_name_hi
-                : language === 'Telugu' && s.symptom_name_te
-                ? s.symptom_name_te
-                : s.symptom_name;
-
-            const isUrgent = s.urgency_level.includes('Urgent');
-
-            return (
-              <div
-                key={s.id}
-                onClick={() => handleOpenDetail(s.id)}
-                className="bg-white rounded-xl border border-lavender-200/80 hover:border-orchid/60 p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between cursor-pointer group"
-              >
-                <div>
-                  <div className="flex items-start justify-between mb-2">
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-porcelain text-plum border border-lavender-200">
-                      {s.category}
-                    </span>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        isUrgent
-                          ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                          : 'bg-amber-100 text-amber-800 border border-amber-200'
-                      }`}
-                    >
-                      {s.urgency_level}
-                    </span>
-                  </div>
-
-                  <h3 className="text-sm font-bold text-obsidian group-hover:text-orchid-600 transition-colors mb-1">
-                    {displayName}
-                  </h3>
-                  <p className="text-xs text-muted-grey leading-relaxed line-clamp-2">
-                    {s.description}
-                  </p>
-                </div>
-
-                <div className="pt-3 mt-3 border-t border-lavender-100 flex items-center justify-between text-xs font-semibold text-orchid group-hover:text-orchid-hover">
-                  <span>Explore Guidance</span>
-                  <ChevronRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />
-                </div>
-              </div>
-            );
-          })}
+      {explainError && (
+        <div
+          role="alert"
+          className="p-4 bg-[#FFDAD6] border border-[#BA1A1A] rounded-2xl flex items-start gap-3 text-base text-[#18201B]"
+        >
+          <AlertTriangle className="w-5 h-5 text-[#BA1A1A] shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{explainError}</span>
         </div>
       )}
 
-      {/* Symptom Detail Modal */}
+      {/* Results: 3 Clear Cards + Urgent Warning Banner */}
+      {explainResult && (
+        <div className="space-y-5" aria-live="polite">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#D6CFC2] rounded-2xl p-4">
+            <span className="text-base font-semibold text-[#004526]">
+              Guidance prepared in {explainResult.language || appLang}
+            </span>
+            <SpeakButton
+              text={`${explainResult.explanation}. ${explainResult.when_to_see_doctor}`}
+              language={appLang}
+              label={UI_COPY[appLang].common.listen}
+              compact
+            />
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {/* Card 1: What it may mean */}
+            <section className="bg-white border border-[#C0C9BF] rounded-2xl p-6 space-y-3">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#C0C9BF]">
+                <BookOpen className="w-5 h-5 text-[#004526]" aria-hidden="true" />
+                <h3 className="text-xl font-heading text-[#18201B]">What it may mean</h3>
+              </div>
+              <p className="text-lg text-[#18201B] leading-relaxed">
+                {explainResult.explanation}
+              </p>
+              {explainResult.possible_associated_conditions.length > 0 && (
+                <div className="pt-2 space-y-2">
+                  <span className="block text-sm font-semibold text-[#47524B]">
+                    Common related causes:
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {explainResult.possible_associated_conditions.map((cond, idx) => (
+                      <span
+                        key={idx}
+                        className="px-3 py-1 rounded-full text-sm font-medium bg-[#F8FAF4] text-[#18201B] border border-[#C0C9BF]"
+                      >
+                        {cond}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* Card 2: What you can do */}
+            <section className="bg-[#EAF3E9] border border-[#C0C9BF] rounded-2xl p-6 space-y-3">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#C0C9BF]">
+                <CheckCircle2 className="w-5 h-5 text-[#09522F]" aria-hidden="true" />
+                <h3 className="text-xl font-heading text-[#09522F]">What you can do</h3>
+              </div>
+              <ul className="space-y-2.5 text-base text-[#18201B] leading-relaxed">
+                {explainResult.preventive_and_self_care_measures.map((step, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <span className="font-bold text-[#09522F] mt-0.5">•</span>
+                    <span>{step}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            {/* Card 3: When to get medical help */}
+            <section className="bg-[#FFEDE6] border border-[#FDAB84] rounded-2xl p-6 space-y-3">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#FDAB84]">
+                <Activity className="w-5 h-5 text-[#703719]" aria-hidden="true" />
+                <h3 className="text-xl font-heading text-[#542105]">When to get medical help</h3>
+              </div>
+              <p className="text-lg text-[#542105] leading-relaxed">
+                {explainResult.when_to_see_doctor}
+              </p>
+            </section>
+          </div>
+
+          {/* Prominent Urgent-Care Warning Banner with Call 108 */}
+          <section
+            role="alert"
+            aria-label="Urgent warning signs"
+            className="bg-[#FFDAD6] border border-[#BA1A1A] rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4"
+          >
+            <div className="space-y-2">
+              <div className="flex items-center gap-2.5 text-[#BA1A1A]">
+                <AlertTriangle className="w-6 h-6 shrink-0" aria-hidden="true" />
+                <h3 className="text-xl font-heading text-[#BA1A1A]">
+                  Seek Urgent Medical Care Immediately If You Notice:
+                </h3>
+              </div>
+              <ul className="flex flex-wrap gap-2 pt-1">
+                {explainResult.red_flag_warning_signs.map((flag, i) => (
+                  <li
+                    key={i}
+                    className="px-3.5 py-1.5 rounded-full bg-white border border-[#BA1A1A]/40 text-base font-medium text-[#18201B]"
+                  >
+                    {flag}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="min-h-12 inline-flex items-center justify-center gap-2 px-5 py-3 bg-white border border-[#BA1A1A] text-[#BA1A1A] text-base font-bold rounded-xl shrink-0">
+              <PhoneCall className="w-5 h-5" aria-hidden="true" />
+              <span>Visit PHC or Dial 108 on a Phone</span>
+            </div>
+          </section>
+
+          {/* Calm Safety Note */}
+          <div className="p-4 bg-white border border-[#C0C9BF] rounded-2xl flex items-start gap-3 text-base text-[#47524B]">
+            <Info className="w-5 h-5 text-[#004526] shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{disclaimerText}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Browsable Reference Topics */}
+      <section className="space-y-4 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xl font-heading text-[#18201B]">
+            Browse Common Health Symptoms
+          </h2>
+          {!['English', 'Hindi', 'Telugu'].includes(appLang) && (
+            <span className="text-sm text-[#542105] bg-[#FFEDE6] border border-[#FDAB84] px-3 py-1 rounded-full font-medium">
+              Reference cards below are in English — type any symptom above for {appLang} guidance.
+            </span>
+          )}
+        </div>
+
+        {loadingList ? (
+          <p className="text-base text-[#47524B]">Loading symptoms...</p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {symptoms.map((s) => {
+              const displayName =
+                appLang === 'Hindi' && s.symptom_name_hi
+                  ? s.symptom_name_hi
+                  : appLang === 'Telugu' && s.symptom_name_te
+                  ? s.symptom_name_te
+                  : s.symptom_name;
+              const isUrgent = s.urgency_level.includes('Urgent');
+
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => handleOpenDetail(s.id)}
+                  className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#C0C9BF] hover:border-[#004526] rounded-2xl p-5 flex flex-col justify-between gap-4 cursor-pointer"
+                >
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="px-3 py-0.5 rounded-full text-sm font-medium bg-[#F8FAF4] text-[#47524B] border border-[#C0C9BF]">
+                        {s.category}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 px-3 py-0.5 rounded-full text-sm font-semibold ${
+                          isUrgent
+                            ? 'bg-[#FFDAD6] text-[#BA1A1A] border border-[#BA1A1A]/40'
+                            : 'bg-[#FFEDE6] text-[#703719] border border-[#FDAB84]'
+                        }`}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{s.urgency_level}</span>
+                      </span>
+                    </div>
+                    <h3 className="text-lg font-heading text-[#18201B]">{displayName}</h3>
+                    <p className="text-base text-[#47524B] line-clamp-2 leading-relaxed">
+                      {s.description}
+                    </p>
+                  </div>
+
+                  <div className="pt-2 border-t border-[#C0C9BF]/70 flex items-center justify-between text-base font-semibold text-[#004526]">
+                    <span>Read Guide</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Symptom Detail Dialog */}
       {selectedSymptomId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-obsidian/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-lavender-200 p-6 space-y-5">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#18201B]/50"
+        >
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto border border-[#C0C9BF] p-6 space-y-5">
             {loadingDetail || !symptomDetail ? (
-              <div className="py-16 text-center text-xs text-muted-grey">
-                <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-orchid" />
-                Retrieving detailed clinical guidance...
+              <div className="py-12 text-center text-base text-[#47524B]">
+                Loading symptom information...
               </div>
             ) : (
               <>
-                {/* Modal Header */}
-                <div className="flex items-start justify-between pb-3 border-b border-lavender-100">
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-porcelain text-plum border border-lavender-200">
-                        {symptomDetail.category}
-                      </span>
-                      <span
-                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
-                          symptomDetail.urgency_level.includes('Urgent')
-                            ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                            : 'bg-amber-100 text-amber-800 border border-amber-200'
-                        }`}
-                      >
-                        {symptomDetail.urgency_level}
-                      </span>
-                    </div>
-                    <h2 className="text-xl font-bold text-obsidian">
-                      {language === 'Hindi' && symptomDetail.symptom_name_hi
-                        ? symptomDetail.symptom_name_hi
-                        : language === 'Telugu' && symptomDetail.symptom_name_te
-                        ? symptomDetail.symptom_name_te
-                        : symptomDetail.symptom_name}
-                    </h2>
-                  </div>
+                <div className="flex items-start justify-between gap-3 pb-4 border-b border-[#C0C9BF]">
+                  <h2 className="text-2xl font-heading text-[#18201B]">
+                    {appLang === 'Hindi' && symptomDetail.symptom_name_hi
+                      ? symptomDetail.symptom_name_hi
+                      : appLang === 'Telugu' && symptomDetail.symptom_name_te
+                      ? symptomDetail.symptom_name_te
+                      : symptomDetail.symptom_name}
+                  </h2>
                   <button
-                    onClick={handleCloseDetail}
-                    className="p-1.5 rounded-lg text-muted-grey hover:text-obsidian hover:bg-porcelain transition-colors"
+                    type="button"
+                    onClick={() => {
+                      setSelectedSymptomId(null);
+                      setSymptomDetail(null);
+                    }}
+                    className="min-h-12 px-3 inline-flex items-center gap-1.5 text-base font-medium text-[#18201B] border border-[#C0C9BF] rounded-xl hover:bg-[#EAF3E9] cursor-pointer"
                   >
-                    <X className="w-5 h-5" />
+                    <X className="w-5 h-5" aria-hidden="true" />
+                    <span>Close</span>
                   </button>
                 </div>
 
-                {/* Description */}
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-muted-grey mb-1">Overview</h4>
-                  <p className="text-xs text-obsidian leading-relaxed">
-                    {language === 'Hindi' && symptomDetail.description_hi
-                      ? symptomDetail.description_hi
-                      : language === 'Telugu' && symptomDetail.description_te
-                      ? symptomDetail.description_te
-                      : symptomDetail.description_en}
-                  </p>
-                </div>
-
-                {/* Possible Causes */}
-                <div className="p-3.5 bg-porcelain rounded-xl border border-lavender-200/60">
-                  <h4 className="text-xs font-bold text-plum mb-1.5 flex items-center gap-1.5">
-                    <BookOpen className="w-3.5 h-3.5 text-orchid" />
-                    Possible Associated Health Conditions (Verified References)
-                  </h4>
-                  <p className="text-xs text-obsidian leading-relaxed">
-                    {language === 'Hindi' && symptomDetail.possible_causes_hi
-                      ? symptomDetail.possible_causes_hi
-                      : language === 'Telugu' && symptomDetail.possible_causes_te
-                      ? symptomDetail.possible_causes_te
-                      : symptomDetail.possible_causes_en}
-                  </p>
-                </div>
-
-                {/* Self Care Advice */}
-                <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl">
-                  <h4 className="text-xs font-bold text-emerald-900 mb-1.5 flex items-center gap-1.5">
-                    <HeartPulse className="w-3.5 h-3.5 text-emerald-700" />
-                    Self-Care & Preventative Guidance
-                  </h4>
-                  <p className="text-xs text-emerald-950 leading-relaxed">
-                    {language === 'Hindi' && symptomDetail.self_care_advice_hi
-                      ? symptomDetail.self_care_advice_hi
-                      : language === 'Telugu' && symptomDetail.self_care_advice_te
-                      ? symptomDetail.self_care_advice_te
-                      : symptomDetail.self_care_advice_en}
-                  </p>
-                </div>
-
-                {/* Red Flag Warning Box */}
-                <div className="p-4 bg-rose-50 border-2 border-rose-300 rounded-xl space-y-1">
-                  <div className="flex items-center gap-2 text-rose-800 font-bold text-xs uppercase tracking-wide">
-                    <AlertTriangle className="w-4 h-4 text-rose-600" />
-                    <span>When to Seek Immediate Medical Attention (Red Flags)</span>
+                <div className="space-y-4">
+                  <div className="p-4 bg-white border border-[#C0C9BF] rounded-2xl space-y-1.5">
+                    <h3 className="text-lg font-heading text-[#18201B]">What it may mean</h3>
+                    <p className="text-lg text-[#18201B] leading-relaxed">
+                      {appLang === 'Hindi' && symptomDetail.possible_causes_hi
+                        ? symptomDetail.possible_causes_hi
+                        : appLang === 'Telugu' && symptomDetail.possible_causes_te
+                        ? symptomDetail.possible_causes_te
+                        : symptomDetail.possible_causes_en}
+                    </p>
                   </div>
-                  <p className="text-xs text-rose-950 leading-relaxed font-medium">
-                    {language === 'Hindi' && symptomDetail.when_to_see_doctor_hi
-                      ? symptomDetail.when_to_see_doctor_hi
-                      : language === 'Telugu' && symptomDetail.when_to_see_doctor_te
-                      ? symptomDetail.when_to_see_doctor_te
-                      : symptomDetail.when_to_see_doctor_en}
-                  </p>
-                </div>
 
-                {/* Related FAQs */}
-                {symptomDetail.related_faqs && symptomDetail.related_faqs.length > 0 && (
-                  <div className="space-y-2">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-muted-grey">
-                      Frequently Asked Questions
-                    </h4>
-                    <div className="space-y-2">
-                      {symptomDetail.related_faqs.map((faq, i) => (
-                        <div key={i} className="p-3 bg-porcelain rounded-lg border border-lavender-100 text-xs">
-                          <p className="font-bold text-plum mb-0.5">Q: {faq.q}</p>
-                          <p className="text-obsidian leading-relaxed">{faq.a}</p>
-                        </div>
-                      ))}
+                  <div className="p-4 bg-[#EAF3E9] border border-[#C0C9BF] rounded-2xl space-y-1.5">
+                    <h3 className="text-lg font-heading text-[#09522F]">What you can do</h3>
+                    <p className="text-lg text-[#18201B] leading-relaxed">
+                      {appLang === 'Hindi' && symptomDetail.self_care_advice_hi
+                        ? symptomDetail.self_care_advice_hi
+                        : appLang === 'Telugu' && symptomDetail.self_care_advice_te
+                        ? symptomDetail.self_care_advice_te
+                        : symptomDetail.self_care_advice_en}
+                    </p>
+                  </div>
+
+                  <div className="p-4 bg-[#FFDAD6] border border-[#BA1A1A] rounded-2xl space-y-3">
+                    <h3 className="text-lg font-heading text-[#BA1A1A]">When to get medical help</h3>
+                    <p className="text-lg text-[#18201B] leading-relaxed">
+                      {appLang === 'Hindi' && symptomDetail.when_to_see_doctor_hi
+                        ? symptomDetail.when_to_see_doctor_hi
+                        : appLang === 'Telugu' && symptomDetail.when_to_see_doctor_te
+                        ? symptomDetail.when_to_see_doctor_te
+                        : symptomDetail.when_to_see_doctor_en}
+                    </p>
+                    <div className="min-h-12 inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-[#BA1A1A] text-[#BA1A1A] text-base font-bold rounded-xl">
+                      <PhoneCall className="w-5 h-5" aria-hidden="true" />
+                      <span>Visit Nearest PHC or Dial 108 on a Phone</span>
                     </div>
                   </div>
-                )}
-
-                {/* Reference Source and Close */}
-                <div className="pt-3 border-t border-lavender-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-muted-grey">
-                  <span>Source: {symptomDetail.reference_source}</span>
-                  <button
-                    onClick={handleCloseDetail}
-                    className="w-full sm:w-auto px-5 py-2 bg-plum hover:bg-plum-light text-white text-xs font-semibold rounded-lg transition-colors"
-                  >
-                    Close Guidance
-                  </button>
                 </div>
               </>
             )}

@@ -69,6 +69,9 @@ class SimplificationRequest(BaseModel):
     document_id: Optional[int] = None
 
 class SimplificationResponse(BaseModel):
+    id: Optional[int] = None
+    patient_id: Optional[int] = None
+    document_id: Optional[int] = None
     original_text: str
     simplified_text: str
     target_language: str
@@ -80,6 +83,22 @@ class SimplificationResponse(BaseModel):
     )
     ai_engine: Optional[str] = "AarogyaSeva Medical AI"
     uncertain_flags: Optional[List[str]] = []
+    created_at: Optional[datetime] = None
+
+class SimplificationHistoryResponse(BaseModel):
+    id: int
+    patient_id: Optional[int] = None
+    patient_name: Optional[str] = None
+    document_id: Optional[int] = None
+    document_title: Optional[str] = None
+    target_language: str
+    original_text: str
+    simplified_text: str
+    identified_terms: List[SimplifiedTermItem] = []
+    preserved_elements: Dict[str, List[str]] = {}
+    uncertain_flags: List[str] = []
+    ai_engine: str
+    created_at: datetime
 
 # --- Medical Information Extraction (NER) ---
 class MedicationEntity(BaseModel):

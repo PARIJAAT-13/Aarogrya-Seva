@@ -5,6 +5,7 @@ from pydantic import BaseModel
 class DocumentResponse(BaseModel):
     id: int
     patient_id: int
+    family_member_id: Optional[int] = None
     patient_name: Optional[str] = None
     uploaded_by_id: Optional[int] = None
     uploaded_by_name: Optional[str] = None

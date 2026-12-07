@@ -9,15 +9,15 @@ import {
   Loader2,
   Shield,
   Stethoscope,
-  Sparkles,
 } from 'lucide-react';
+import { normalizeAppLanguage, UI_COPY } from '../utils/uiText';
 
 export const LoginPage: React.FC = () => {
-  const { login, demoLogin, registerPatient, registerWorker } = useAuth();
+  const { login, demoLogin, registerPatient, registerWorker, selectedLanguage, setLanguage } = useAuth();
+  const appLang = normalizeAppLanguage(selectedLanguage);
 
   const [activeTab, setActiveTab] = useState<'login' | 'register_patient' | 'register_worker'>('login');
 
-  // Login form state
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
 
@@ -46,13 +46,13 @@ export const LoginPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const handleDemoLogin = async (role: 'admin' | 'healthcare_worker' | 'patient') => {
+  const handleDemoLogin = async (role: 'admin' | 'healthcare_worker' | 'asha_worker' | 'patient') => {
     setErrorMsg('');
     setIsLoading(true);
     try {
       await demoLogin(role);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Demo login failed. Check backend connection.');
+      setErrorMsg(err.message || 'Sign in failed. Check backend connection.');
     } finally {
       setIsLoading(false);
     }
@@ -65,7 +65,7 @@ export const LoginPage: React.FC = () => {
     try {
       await login(loginEmail.trim().toLowerCase(), loginPassword);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Login failed. Please verify credentials.');
+      setErrorMsg(err.message || 'Please check your email and password.');
     } finally {
       setIsLoading(false);
     }
@@ -118,404 +118,412 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF9FC] flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative overflow-hidden">
-      {/* Subtle background ambient gradients */}
-      <div className="absolute top-0 right-1/4 w-96 h-96 bg-[#A879E8]/10 rounded-full blur-3xl pointer-events-none"></div>
-      <div className="absolute bottom-0 left-1/4 w-96 h-96 bg-[#E7D4AE]/15 rounded-full blur-3xl pointer-events-none"></div>
-
-      {/* Brand Header */}
-      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center relative z-10">
-        <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-[#352447] text-white shadow-soft-lg mb-4 border border-[#241731] relative group">
-          <HeartPulse className="w-8 h-8 text-[#A879E8]" />
-          <div className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#E7D4AE] border-2 border-[#352447]"></div>
-        </div>
-        <h2 className="text-3xl font-black text-[#171923] tracking-tight">
-          Aarogya<span className="text-[#A879E8]">Seva</span>
-        </h2>
-        <div className="mt-1 flex items-center justify-center gap-2 text-xs font-semibold text-[#858392]">
-          <span>Rural Health Information System</span>
+    <div className="min-h-screen bg-[#FBF7F0] flex flex-col justify-center px-4 py-8 sm:px-6">
+      {/* Top 8-Language Pill Selector (Wraps cleanly on narrow phones) */}
+      <div className="max-w-xl w-full mx-auto mb-6 flex justify-center">
+        <div
+          role="group"
+          aria-label="Choose language"
+          className="flex flex-wrap justify-center gap-1.5 rounded-2xl bg-white border border-[#D6CFC2] p-2 shadow-sm"
+        >
+          {SUPPORTED_LANGUAGES.map((l) => {
+            const active = appLang === l.code;
+            return (
+              <button
+                key={l.code}
+                type="button"
+                onClick={() => setLanguage(l.code)}
+                aria-pressed={active}
+                className={`min-h-12 px-3.5 py-2 rounded-xl text-sm sm:text-base font-semibold cursor-pointer ${
+                  active ? 'bg-[#004526] text-white' : 'text-[#18201B] hover:bg-[#EAF3E9]'
+                }`}
+              >
+                {l.native}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      <div className="mt-7 sm:mx-auto sm:w-full sm:max-w-xl relative z-10">
-        <div className="bg-white py-8 px-6 sm:px-10 shadow-soft-lg rounded-3xl border border-[#E9DDF8]">
-          {/* Quick Demo 1-Click Evaluator strip */}
-          <div className="mb-6 p-4 bg-[#FAF9FC] rounded-2xl border border-[#E9DDF8]">
-            <div className="text-[11px] font-extrabold text-[#352447] uppercase tracking-wider mb-2.5 flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#A879E8]" />
-                1-Click Quick Demo Login
-              </span>
-              <span className="text-[10px] text-[#352447] font-bold bg-[#E9DDF8] px-2.5 py-0.5 rounded-full border border-[#D5BEF4]">
-                Pre-configured
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => handleDemoLogin('patient')}
-                disabled={isLoading}
-                className="py-2.5 px-2 bg-[#F8F3EA] hover:bg-[#F2E7D5] border border-[#E7D4AE] rounded-xl text-[11px] font-bold text-[#8A6729] flex items-center justify-center gap-1.5 transition-all shadow-2xs cursor-pointer hover:-translate-y-0.5"
-              >
-                <User className="w-3.5 h-3.5 text-[#B89759]" />
-                <span>Patient</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDemoLogin('healthcare_worker')}
-                disabled={isLoading}
-                className="py-2.5 px-2 bg-[#E9DDF8] hover:bg-[#DDD0EE] border border-[#D5BEF4] rounded-xl text-[11px] font-bold text-[#352447] flex items-center justify-center gap-1.5 transition-all shadow-2xs cursor-pointer hover:-translate-y-0.5"
-              >
-                <Stethoscope className="w-3.5 h-3.5 text-[#A879E8]" />
-                <span>Practitioner</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDemoLogin('admin')}
-                disabled={isLoading}
-                className="py-2.5 px-2 bg-[#352447] hover:bg-[#261833] rounded-xl text-[11px] font-bold text-white flex items-center justify-center gap-1.5 transition-all shadow-2xs cursor-pointer hover:-translate-y-0.5"
-              >
-                <Shield className="w-3.5 h-3.5 text-[#E7D4AE]" />
-                <span>Admin</span>
-              </button>
-            </div>
-          </div>
+      {/* Brand Header */}
+      <div className="max-w-md w-full mx-auto text-center space-y-2 mb-6">
+        <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#004526] text-white mx-auto shadow-sm">
+          <HeartPulse className="w-7 h-7" aria-hidden="true" />
+        </div>
+        <h1 className="text-3xl font-heading text-[#18201B]">AarogyaSeva</h1>
+        <p className="text-base text-[#47524B]">
+          {UI_COPY[appLang].home.subtitle}
+        </p>
+      </div>
 
-          {/* Form Tabs */}
-          <div className="flex border-b border-[#E9DDF8] mb-6">
+      <div className="max-w-xl w-full mx-auto bg-white p-6 sm:p-8 rounded-2xl border border-[#C0C9BF] space-y-6">
+        {/* Quick Access Buttons */}
+        <div className="p-4 bg-[#F8FAF4] rounded-2xl border border-[#C0C9BF] space-y-3">
+          <div className="text-sm font-semibold text-[#18201B]">
+            Quick Sign-In for Testing
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             <button
-              onClick={() => {
-                setActiveTab('login');
-                setErrorMsg('');
-              }}
-              className={`flex-1 pb-3 text-xs font-bold text-center border-b-2 transition-colors cursor-pointer ${
-                activeTab === 'login'
-                  ? 'border-[#A879E8] text-[#352447]'
-                  : 'border-transparent text-[#858392] hover:text-[#171923]'
-              }`}
+              type="button"
+              onClick={() => handleDemoLogin('patient')}
+              disabled={isLoading}
+              className="min-h-12 px-3 py-2.5 bg-[#EAF3E9] hover:bg-[#DCEAD9] border border-[#C0C9BF] rounded-xl text-base font-semibold text-[#004526] flex items-center justify-center gap-2 cursor-pointer"
             >
-              Sign In
+              <User className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Patient</span>
             </button>
             <button
-              onClick={() => {
-                setActiveTab('register_patient');
-                setErrorMsg('');
-              }}
-              className={`flex-1 pb-3 text-xs font-bold text-center border-b-2 transition-colors cursor-pointer ${
-                activeTab === 'register_patient'
-                  ? 'border-[#A879E8] text-[#352447]'
-                  : 'border-transparent text-[#858392] hover:text-[#171923]'
-              }`}
+              type="button"
+              onClick={() => handleDemoLogin('asha_worker')}
+              disabled={isLoading}
+              className="min-h-12 px-3 py-2.5 bg-[#FFEDE6] hover:bg-[#FFE0D4] border border-[#FDAB84] rounded-xl text-base font-semibold text-[#542105] flex items-center justify-center gap-2 cursor-pointer"
             >
-              Patient Sign Up
+              <Stethoscope className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>ASHA Worker</span>
             </button>
             <button
-              onClick={() => {
-                setActiveTab('register_worker');
-                setErrorMsg('');
-              }}
-              className={`flex-1 pb-3 text-xs font-bold text-center border-b-2 transition-colors cursor-pointer ${
-                activeTab === 'register_worker'
-                  ? 'border-[#A879E8] text-[#352447]'
-                  : 'border-transparent text-[#858392] hover:text-[#171923]'
-              }`}
+              type="button"
+              onClick={() => handleDemoLogin('healthcare_worker')}
+              disabled={isLoading}
+              className="min-h-12 px-3 py-2.5 bg-[#FFEDE6] hover:bg-[#FFE0D4] border border-[#FDAB84] rounded-xl text-base font-semibold text-[#542105] flex items-center justify-center gap-2 cursor-pointer"
             >
-              Worker Sign Up
+              <Stethoscope className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Doctor</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDemoLogin('admin')}
+              disabled={isLoading}
+              className="min-h-12 px-3 py-2.5 bg-[#004526] hover:bg-[#1B5E3A] rounded-xl text-base font-semibold text-white flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Admin</span>
             </button>
           </div>
+        </div>
 
-          {errorMsg && (
-            <div className="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
-              <span>{errorMsg}</span>
+        {/* Form Tabs */}
+        <div className="grid grid-cols-3 gap-1 bg-[#F8FAF4] p-1 rounded-xl border border-[#C0C9BF]">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('login');
+              setErrorMsg('');
+            }}
+            className={`min-h-12 px-2 py-2 text-base font-semibold rounded-xl cursor-pointer ${
+              activeTab === 'login' ? 'bg-[#004526] text-white' : 'text-[#18201B] hover:bg-[#EAF3E9]'
+            }`}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('register_patient');
+              setErrorMsg('');
+            }}
+            className={`min-h-12 px-2 py-2 text-base font-semibold rounded-xl cursor-pointer ${
+              activeTab === 'register_patient'
+                ? 'bg-[#004526] text-white'
+                : 'text-[#18201B] hover:bg-[#EAF3E9]'
+            }`}
+          >
+            New Patient
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('register_worker');
+              setErrorMsg('');
+            }}
+            className={`min-h-12 px-2 py-2 text-base font-semibold rounded-xl cursor-pointer ${
+              activeTab === 'register_worker'
+                ? 'bg-[#004526] text-white'
+                : 'text-[#18201B] hover:bg-[#EAF3E9]'
+            }`}
+          >
+            Clinic Staff
+          </button>
+        </div>
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="p-4 rounded-2xl bg-[#FFDAD6] border border-[#BA1A1A] text-base text-[#18201B] flex items-center gap-2.5"
+          >
+            <AlertCircle className="w-5 h-5 shrink-0 text-[#BA1A1A]" aria-hidden="true" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* TAB 1: LOGIN FORM */}
+        {activeTab === 'login' && (
+          <form onSubmit={handleLoginSubmit} className="space-y-4 text-base">
+            <div>
+              <label htmlFor="login-email" className="block font-semibold text-[#18201B] mb-1.5">
+                Email Address
+              </label>
+              <div className="relative">
+                <Mail className="w-5 h-5 text-[#47524B] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                <input
+                  id="login-email"
+                  type="email"
+                  required
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  className="w-full min-h-12 pl-11 pr-4 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+                />
+              </div>
             </div>
-          )}
 
-          {/* TAB 1: LOGIN FORM */}
-          {activeTab === 'login' && (
-            <form onSubmit={handleLoginSubmit} className="space-y-4 text-xs">
+            <div>
+              <label htmlFor="login-password" className="block font-semibold text-[#18201B] mb-1.5">
+                Password
+              </label>
+              <div className="relative">
+                <Lock className="w-5 h-5 text-[#47524B] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                <input
+                  id="login-password"
+                  type="password"
+                  required
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  className="w-full min-h-12 pl-11 pr-4 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full min-h-12 py-3 px-5 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {isLoading && <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />}
+              <span>Sign In to AarogyaSeva</span>
+            </button>
+          </form>
+        )}
+
+        {/* TAB 2: PATIENT REGISTER */}
+        {activeTab === 'register_patient' && (
+          <form onSubmit={handlePatientRegisterSubmit} className="space-y-4 text-base">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
-                <label className="block font-bold text-[#171923] mb-1.5">Email Address</label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-[#858392] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="email"
-                    required
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="doctor@phc.in or patient@rural.in"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30 focus:border-[#A879E8] transition-all"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-bold text-[#171923] mb-1.5">Password</label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-[#858392] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="password"
-                    required
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30 focus:border-[#A879E8] transition-all"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full py-3 px-4 bg-gradient-to-r from-[#A879E8] to-[#915BDB] hover:from-[#9563D6] hover:to-[#834EC5] text-white font-bold rounded-xl shadow-soft hover:shadow-glow-orchid transition-all flex items-center justify-center gap-2 mt-3 cursor-pointer"
-              >
-                {isLoading ? <Loader2 className="w-4 h-4 animate-spin text-white" /> : <Lock className="w-4 h-4 text-white" />}
-                <span>Sign In to Healthcare Console</span>
-              </button>
-            </form>
-          )}
-
-          {/* TAB 2: PATIENT REGISTRATION */}
-          {activeTab === 'register_patient' && (
-            <form onSubmit={handlePatientRegisterSubmit} className="space-y-3.5 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Full Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={pFullName}
-                    onChange={(e) => setPFullName(e.target.value)}
-                    placeholder="Ramesh Kumar"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Phone Number *</label>
-                  <input
-                    type="tel"
-                    required
-                    value={pPhone}
-                    onChange={(e) => setPPhone(e.target.value)}
-                    placeholder="+91 94150 12345"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Email Address *</label>
-                  <input
-                    type="email"
-                    required
-                    value={pEmail}
-                    onChange={(e) => setPEmail(e.target.value)}
-                    placeholder="patient@rural.in"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Password *</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={pPassword}
-                    onChange={(e) => setPPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Date of Birth</label>
-                  <input
-                    type="date"
-                    value={pDob}
-                    onChange={(e) => setPDob(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Gender</label>
-                  <select
-                    value={pGender}
-                    onChange={(e) => setPGender(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  >
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Language</label>
-                  <select
-                    value={pLanguage}
-                    onChange={(e) => setPLanguage(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  >
-                    {SUPPORTED_LANGUAGES.map((l) => (
-                      <option key={l.code} value={l.code}>
-                        {l.native}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Village *</label>
-                  <input
-                    type="text"
-                    required
-                    value={pVillage}
-                    onChange={(e) => setPVillage(e.target.value)}
-                    placeholder="Rampur"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">District *</label>
-                  <input
-                    type="text"
-                    required
-                    value={pDistrict}
-                    onChange={(e) => setPDistrict(e.target.value)}
-                    placeholder="Sitapur"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">State *</label>
-                  <input
-                    type="text"
-                    required
-                    value={pState}
-                    onChange={(e) => setPState(e.target.value)}
-                    placeholder="Uttar Pradesh"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full py-3 px-4 bg-gradient-to-r from-[#A879E8] to-[#915BDB] hover:from-[#9563D6] hover:to-[#834EC5] text-white font-bold rounded-xl shadow-soft transition-all flex items-center justify-center gap-2 mt-3 cursor-pointer"
-              >
-                {isLoading ? <Loader2 className="w-4 h-4 animate-spin text-white" /> : <User className="w-4 h-4 text-white" />}
-                <span>Create Patient Profile</span>
-              </button>
-            </form>
-          )}
-
-          {/* TAB 3: WORKER REGISTRATION */}
-          {activeTab === 'register_worker' && (
-            <form onSubmit={handleWorkerRegisterSubmit} className="space-y-3.5 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Practitioner Full Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={wFullName}
-                    onChange={(e) => setWFullName(e.target.value)}
-                    placeholder="Dr. Rajesh Sharma"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Phone Number *</label>
-                  <input
-                    type="tel"
-                    required
-                    value={wPhone}
-                    onChange={(e) => setWPhone(e.target.value)}
-                    placeholder="+91 98765 43210"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Email Address *</label>
-                  <input
-                    type="email"
-                    required
-                    value={wEmail}
-                    onChange={(e) => setWEmail(e.target.value)}
-                    placeholder="doctor@phc.in"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Password *</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={wPassword}
-                    onChange={(e) => setWPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Qualification *</label>
-                  <input
-                    type="text"
-                    required
-                    value={wQual}
-                    onChange={(e) => setWQual(e.target.value)}
-                    placeholder="MBBS, BAMS, GNM, ASHA"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-[#171923] mb-1">Designation *</label>
-                  <input
-                    type="text"
-                    required
-                    value={wDesignation}
-                    onChange={(e) => setWDesignation(e.target.value)}
-                    placeholder="Medical Officer, Staff Nurse, CHO"
-                    className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-bold text-[#171923] mb-1">Healthcare Facility *</label>
+                <label className="block font-semibold text-[#18201B] mb-1">Full Name *</label>
                 <input
                   type="text"
                   required
-                  value={wFacility}
-                  onChange={(e) => setWFacility(e.target.value)}
-                  placeholder="Primary Health Centre (PHC) Rampur"
-                  className="w-full px-3 py-2 bg-[#FAF9FC] border border-[#E9DDF8] rounded-xl text-[#171923] focus:outline-hidden focus:ring-2 focus:ring-[#A879E8]/30"
+                  value={pFullName}
+                  onChange={(e) => setPFullName(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
                 />
               </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Phone Number *</label>
+                <input
+                  type="text"
+                  required
+                  value={pPhone}
+                  onChange={(e) => setPPhone(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Email *</label>
+                <input
+                  type="email"
+                  required
+                  value={pEmail}
+                  onChange={(e) => setPEmail(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Password *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={pPassword}
+                  onChange={(e) => setPPassword(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Date of Birth</label>
+                <input
+                  type="date"
+                  value={pDob}
+                  onChange={(e) => setPDob(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Gender</label>
+                <select
+                  value={pGender}
+                  onChange={(e) => setPGender(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                >
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Village</label>
+                <input
+                  type="text"
+                  value={pVillage}
+                  onChange={(e) => setPVillage(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">District</label>
+                <input
+                  type="text"
+                  value={pDistrict}
+                  onChange={(e) => setPDistrict(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">State</label>
+                <input
+                  type="text"
+                  value={pState}
+                  onChange={(e) => setPState(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Preferred Language</label>
+                <select
+                  value={pLanguage}
+                  onChange={(e) => setPLanguage(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                >
+                  {SUPPORTED_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.native} ({l.name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
 
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full py-3 px-4 bg-gradient-to-r from-[#A879E8] to-[#915BDB] hover:from-[#9563D6] hover:to-[#834EC5] text-white font-bold rounded-xl shadow-soft transition-all flex items-center justify-center gap-2 mt-3 cursor-pointer"
-              >
-                {isLoading ? <Loader2 className="w-4 h-4 animate-spin text-white" /> : <Stethoscope className="w-4 h-4 text-white" />}
-                <span>Enroll Healthcare Practitioner</span>
-              </button>
-            </form>
-          )}
-        </div>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full min-h-12 py-3 px-5 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {isLoading && <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />}
+              <span>Create Patient Account</span>
+            </button>
+          </form>
+        )}
+
+        {/* TAB 3: WORKER REGISTER */}
+        {activeTab === 'register_worker' && (
+          <form onSubmit={handleWorkerRegisterSubmit} className="space-y-4 text-base">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Full Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={wFullName}
+                  onChange={(e) => setWFullName(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Phone Number *</label>
+                <input
+                  type="text"
+                  required
+                  value={wPhone}
+                  onChange={(e) => setWPhone(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Email *</label>
+                <input
+                  type="email"
+                  required
+                  value={wEmail}
+                  onChange={(e) => setWEmail(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Password *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={wPassword}
+                  onChange={(e) => setWPassword(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Qualification</label>
+                <input
+                  type="text"
+                  value={wQual}
+                  onChange={(e) => setWQual(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Health Centre</label>
+                <input
+                  type="text"
+                  value={wFacility}
+                  onChange={(e) => setWFacility(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Role / Designation</label>
+                <input
+                  type="text"
+                  value={wDesignation}
+                  onChange={(e) => setWDesignation(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#18201B] mb-1">Preferred Language</label>
+                <select
+                  value={wLanguage}
+                  onChange={(e) => setWLanguage(e.target.value)}
+                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                >
+                  {SUPPORTED_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.native} ({l.name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full min-h-12 py-3 px-5 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {isLoading && <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />}
+              <span>Register Health Worker</span>
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );

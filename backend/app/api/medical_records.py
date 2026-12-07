@@ -6,6 +6,7 @@ from app.core.dependencies import get_current_user, require_worker_or_admin
 from app.models.user import User, UserRole
 from app.models.patient import PatientProfile
 from app.models.medical_record import MedicalRecord, PatientHistory
+from app.models.milestone3 import FamilyMember
 from app.schemas.medical_record import MedicalRecordResponse, MedicalRecordCreate
 from app.services.audit_service import log_activity
 
@@ -22,6 +23,7 @@ def map_record_response(r: MedicalRecord) -> MedicalRecordResponse:
     return MedicalRecordResponse(
         id=r.id,
         patient_id=r.patient_id,
+        family_member_id=r.family_member_id,
         patient_name=r.patient.full_name if r.patient else "Unknown",
         recorded_by_id=r.recorded_by_id,
         recorded_by_name=rec_name,
@@ -39,6 +41,7 @@ def map_record_response(r: MedicalRecord) -> MedicalRecordResponse:
 @router.get("/", response_model=List[MedicalRecordResponse])
 def list_medical_records(
     patient_id: Optional[int] = Query(None),
+    family_member_id: Optional[int] = Query(None),
     record_type: Optional[str] = Query(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -51,6 +54,9 @@ def list_medical_records(
         query = query.filter(MedicalRecord.patient_id == current_user.patient_profile.id)
     elif patient_id:
         query = query.filter(MedicalRecord.patient_id == patient_id)
+
+    if family_member_id is not None:
+        query = query.filter(MedicalRecord.family_member_id == family_member_id)
 
     if record_type:
         query = query.filter(MedicalRecord.record_type == record_type)
@@ -68,8 +74,22 @@ def create_medical_record(
     if not patient:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
 
+    if payload.family_member_id is not None:
+        member = (
+            db.query(FamilyMember)
+            .filter(
+                FamilyMember.id == payload.family_member_id,
+                FamilyMember.account_user_id == patient.user_id,
+                FamilyMember.is_active.is_(True),
+            )
+            .first()
+        )
+        if not member:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Family profile not found for this patient.")
+
     record = MedicalRecord(
         patient_id=payload.patient_id,
+        family_member_id=payload.family_member_id,
         recorded_by_id=current_user.id,
         record_type=payload.record_type.strip(),
         diagnosis_summary=payload.diagnosis_summary.strip(),

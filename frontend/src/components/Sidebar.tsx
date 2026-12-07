@@ -70,7 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'ai_overview', label: 'AI Assistant Hub', icon: Sparkles },
     { id: 'ai_translation', label: 'Medical Translation', icon: Languages },
     { id: 'ai_simplification', label: 'Medical Simplification', icon: FileCode },
-    { id: 'ai_ner', label: 'Entity Extraction (NER)', icon: Cpu },
+    ...(isWorkerOrAdmin ? [{ id: 'ai_ner', label: 'Entity Extraction (NER)', icon: Cpu }] : []),
     { id: 'ai_symptoms', label: 'Symptom Explorer', icon: Activity },
     { id: 'ai_knowledge', label: 'Healthcare Knowledge', icon: BookOpenCheck },
   ];
@@ -97,7 +97,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div
           className={`flex items-center ${
             isCollapsed ? 'justify-center px-2' : 'justify-between px-5'
-          } h-18 border-b border-white/10 shrink-0 bg-[#2C1C3C]/60 backdrop-blur-md`}
+          } h-18 border-b border-white/10 shrink-0 bg-[#2C1C3C]/60`}
         >
           {!isCollapsed && (
             <div className="flex items-center gap-3">
@@ -192,7 +192,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {!isCollapsed && (
             <div className="px-3 pt-3 pb-1 text-[10px] font-bold text-[#E7D4AE] uppercase tracking-widest flex items-center justify-between border-t border-white/10 mt-3">
               <span>AI Medical Assistant</span>
-              <span className="px-1.5 py-0.2 rounded bg-orchid/20 text-orchid-light text-[9px] font-bold">M2</span>
+              <span className="px-1.5 py-0.2 rounded bg-orchid/20 text-orchid-light text-[9px] font-bold">AI</span>
             </div>
           )}
 
@@ -303,7 +303,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
           <div
-            className="fixed inset-0 bg-[#171923]/70 backdrop-blur-xs transition-opacity"
+            className="fixed inset-0 bg-[#171923]/70 transition-opacity"
             onClick={onCloseMobile}
           />
           <div className="relative z-50 flex">{sidebarContent}</div>

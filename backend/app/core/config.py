@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     def assemble_database_url(cls, v: Union[str, None]) -> str:
         if not v or v.strip() == "" or v == "sqlite:///./rural_health.db":
             return DEFAULT_SQLITE_URL
+        if v.startswith("postgres://"):
+            return "postgresql://" + v[len("postgres://"):]
         if v.startswith("sqlite:///./") or v.startswith("sqlite:////."):
             rel_name = v.split("///./")[-1]
             abs_path = os.path.join(BACKEND_DIR, rel_name).replace("\\", "/")

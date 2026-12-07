@@ -139,8 +139,8 @@ def get_patient(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient profile not found.")
 
     # Authorization: Patient can only access own profile, staff can access all
-    if current_user.role == UserRole.PATIENT.value and current_user.patient_profile:
-        if current_user.patient_profile.id != patient.id:
+    if current_user.role == UserRole.PATIENT.value:
+        if not current_user.patient_profile or current_user.patient_profile.id != patient.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this patient profile.")
 
     return map_patient_response(patient)

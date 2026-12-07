@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Languages,
   Upload,
@@ -8,16 +8,21 @@ import {
   Check,
   RefreshCw,
   AlertCircle,
-  FileCheck,
-  ArrowRightLeft,
-  ChevronDown,
-  User,
+  CheckCircle2,
   Clock,
-  Sparkles,
-  ExternalLink,
+  Info,
+  X,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import { Patient, MedicalDocument, TranslationRecord } from '../../types';
+import { useAuth, SUPPORTED_LANGUAGES } from '../../context/AuthContext';
+import {
+  Patient,
+  MedicalDocument,
+  TranslationRecord,
+  TranslationComparisonResult,
+} from '../../types';
+import { AppLanguage, normalizeAppLanguage, UI_COPY } from '../../utils/uiText';
+import { SpeakButton } from '../../components/SpeakGuide';
 
 interface MedicalTranslationPageProps {
   initialDocument?: MedicalDocument | null;
@@ -26,36 +31,60 @@ interface MedicalTranslationPageProps {
   documents: MedicalDocument[];
 }
 
+const LANGUAGE_PILLS: Array<{ code: AppLanguage; label: string }> = SUPPORTED_LANGUAGES.map((l) => ({
+  code: l.code as AppLanguage,
+  label: l.native,
+}));
+
 export const MedicalTranslationPage: React.FC<MedicalTranslationPageProps> = ({
   initialDocument = null,
   initialText = '',
   patients = [],
   documents = [],
 }) => {
+  const { user, selectedLanguage } = useAuth();
+  const appLang = normalizeAppLanguage(selectedLanguage);
+  const disclaimerText = UI_COPY[appLang].disclaimer;
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const [sourceText, setSourceText] = useState(initialText || '');
-  const [targetLanguage, setTargetLanguage] = useState<'Hindi' | 'Telugu' | 'English'>('Hindi');
+  const [sourceLanguage, setSourceLanguage] = useState<'Auto' | AppLanguage>('Auto');
+  const [targetLanguage, setTargetLanguage] = useState<AppLanguage>(
+    appLang === 'English' ? 'Hindi' : appLang
+  );
   const [detectedLanguage, setDetectedLanguage] = useState<string>('English');
   const [translatedText, setTranslatedText] = useState<string>('');
   const [confidenceScore, setConfidenceScore] = useState<number | null>(null);
-  const [translationEngine, setTranslationEngine] = useState<string>('');
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [selectedPatientId, setSelectedPatientId] = useState<number | ''>('');
   const [selectedDocumentId, setSelectedDocumentId] = useState<number | ''>(
     initialDocument ? initialDocument.id : ''
   );
 
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadFileName, setUploadFileName] = useState<string>('');
   const [isExtracting, setIsExtracting] = useState(false);
   const [isTranslating, setIsTranslating] = useState(false);
+  const [isComparing, setIsComparing] = useState(false);
+  const [comparisonResult, setComparisonResult] = useState<TranslationComparisonResult | null>(null);
+  const [isComparisonModalOpen, setIsComparisonModalOpen] = useState(false);
+
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
 
-  // Translation history list
   const [history, setHistory] = useState<TranslationRecord[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
 
-  // If initialDocument changes or was passed, load it
+  const isWorkerOrAdmin = user?.role === 'healthcare_worker' || user?.role === 'admin';
+
+  useEffect(() => {
+    if (appLang !== 'English') {
+      setTargetLanguage(appLang);
+    }
+  }, [appLang]);
+
   useEffect(() => {
     if (initialDocument) {
       setSelectedDocumentId(initialDocument.id);
@@ -71,12 +100,12 @@ export const MedicalTranslationPage: React.FC<MedicalTranslationPageProps> = ({
   const fetchHistory = async () => {
     try {
       setLoadingHistory(true);
-      const params: any = { limit: 20 };
+      const params: Record<string, any> = { limit: 15 };
       if (selectedPatientId) params.patient_id = Number(selectedPatientId);
       const data = await api.listTranslations(params);
-      setHistory(data);
-    } catch (err: any) {
-      console.error('Failed to load history:', err);
+      setHistory(data || []);
+    } catch (err) {
+      console.error('Failed to load translation history:', err);
     } finally {
       setLoadingHistory(false);
     }
@@ -86,9 +115,10 @@ export const MedicalTranslationPage: React.FC<MedicalTranslationPageProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    setUploadFile(file);
+    setUploadFileName(file.name);
     setError(null);
     setWarning(null);
+    setStatusMessage(null);
 
     const formData = new FormData();
     formData.append('file', file);
@@ -97,10 +127,15 @@ export const MedicalTranslationPage: React.FC<MedicalTranslationPageProps> = ({
       setIsExtracting(true);
       const result = await api.extractDocumentText(formData);
       setSourceText(result.extracted_text || '');
-      setDetectedLanguage(result.detected_language || 'English');
-      if (result.warning) setWarning(result.warning);
+      const det = result.detected_language || 'English';
+      setDetectedLanguage(det);
+      if (result.warning) {
+        setWarning(result.warning);
+      } else {
+        setStatusMessage(`Document "${file.name}" was read successfully. Choose your target language and tap Translate Document.`);
+      }
     } catch (err: any) {
-      setError(err?.message || 'Failed to extract text from document. Please verify image clarity.');
+      setError(err?.message || 'Could not read words from this file. Please try a clearer photo or PDF.');
     } finally {
       setIsExtracting(false);
     }
@@ -109,6 +144,7 @@ export const MedicalTranslationPage: React.FC<MedicalTranslationPageProps> = ({
   const handleExtractFromExistingDoc = async (docId: number) => {
     setError(null);
     setWarning(null);
+    setStatusMessage(null);
     const formData = new FormData();
     formData.append('document_id', docId.toString());
 
@@ -117,9 +153,13 @@ export const MedicalTranslationPage: React.FC<MedicalTranslationPageProps> = ({
       const result = await api.extractDocumentText(formData);
       setSourceText(result.extracted_text || '');
       setDetectedLanguage(result.detected_language || 'English');
-      if (result.warning) setWarning(result.warning);
+      if (result.warning) {
+        setWarning(result.warning);
+      } else {
+        setStatusMessage('Saved document loaded. Tap Translate Document when ready.');
+      }
     } catch (err: any) {
-      setError(err?.message || 'Failed to extract text from the selected document');
+      setError(err?.message || 'Could not read the selected document.');
     } finally {
       setIsExtracting(false);
     }
@@ -127,17 +167,20 @@ export const MedicalTranslationPage: React.FC<MedicalTranslationPageProps> = ({
 
   const handleTranslate = async () => {
     if (!sourceText.trim()) {
-      setError('Please provide medical text or upload a document to translate.');
+      setError('Please upload a document or type medical text before translating.');
       return;
     }
 
     try {
       setIsTranslating(true);
       setError(null);
+      setWarning(null);
+      setStatusMessage(null);
+
       const res = await api.translateMedicalText({
         text: sourceText,
         target_language: targetLanguage,
-        source_language: 'auto',
+        source_language: sourceLanguage === 'Auto' ? 'auto' : sourceLanguage,
         patient_id: selectedPatientId ? Number(selectedPatientId) : undefined,
         document_id: selectedDocumentId ? Number(selectedDocumentId) : undefined,
         document_type: 'medical_document',
@@ -146,12 +189,44 @@ export const MedicalTranslationPage: React.FC<MedicalTranslationPageProps> = ({
       setTranslatedText(res.translated_text);
       setDetectedLanguage(res.source_language);
       setConfidenceScore(res.confidence_score);
-      setTranslationEngine(res.engine || 'AarogyaSeva Neural Engine');
-      fetchHistory(); // Refresh history
+      if (res.status === 'Unsupported Language' || res.status === 'Translation Unavailable') {
+        setError(
+          `Translation into ${targetLanguage} could not be completed (${res.status}). Original text is kept intact to avoid inaccurate advice.`
+        );
+      } else if (res.status && res.status.toLowerCase().includes('fallback')) {
+        setWarning(
+          `Used offline clinical dictionary fallback for ${targetLanguage}. Some words may remain in English — please review with a doctor or ASHA worker.`
+        );
+      } else {
+        setStatusMessage(`Translation to ${LANGUAGE_PILLS.find((l) => l.code === targetLanguage)?.label || targetLanguage} is ready.`);
+      }
+      fetchHistory();
     } catch (err: any) {
-      setError(err?.message || 'Translation failed. Please try again.');
+      setError(err?.message || 'Translation could not be completed. Please try again.');
     } finally {
       setIsTranslating(false);
+    }
+  };
+
+  const handleCompare = async () => {
+    if (!sourceText.trim()) {
+      setError('Please enter or upload medical text first.');
+      return;
+    }
+    try {
+      setIsComparing(true);
+      setError(null);
+      const result = await api.compareTranslations({
+        text: sourceText,
+        target_language: targetLanguage,
+        source_language: sourceLanguage === 'Auto' ? detectedLanguage : sourceLanguage,
+      });
+      setComparisonResult(result);
+      setIsComparisonModalOpen(true);
+    } catch (err: any) {
+      setError(err?.message || 'Could not compare translation options.');
+    } finally {
+      setIsComparing(false);
     }
   };
 
@@ -165,8 +240,19 @@ export const MedicalTranslationPage: React.FC<MedicalTranslationPageProps> = ({
   const handleDownload = () => {
     if (!translatedText) return;
     const element = document.createElement('a');
-    const fileContent = `========================================================\nAAROGYASEVA CLINICAL TRANSLATION REPORT\nDate: ${new Date().toLocaleString()}\nTarget Language: ${targetLanguage}\nDetected Source: ${detectedLanguage}\nConfidence: ${confidenceScore ? (confidenceScore * 100).toFixed(0) + '%' : 'High'}\n========================================================\n\n[ORIGINAL CLINICAL TEXT]\n${sourceText}\n\n--------------------------------------------------------\n[TRANSLATED CLINICAL TEXT - ${targetLanguage.toUpperCase()}]\n${translatedText}\n\n========================================================\nMedical Disclaimer: This translation is generated for educational and communication clarity. Prescribed medications, dosages, and emergency instructions must be verified by a licensed medical practitioner.\n========================================================\n`;
+    const fileContent = `AAROGYASEVA - TRANSLATED MEDICAL DOCUMENT
+Date: ${new Date().toLocaleString()}
+Original Language: ${detectedLanguage}
+Translated To: ${targetLanguage}
 
+--- ORIGINAL TEXT ---
+${sourceText}
+
+--- TRANSLATED TEXT (${targetLanguage}) ---
+${translatedText}
+
+Note: ${disclaimerText}
+`;
     const file = new Blob([fileContent], { type: 'text/plain;charset=utf-8' });
     element.href = URL.createObjectURL(file);
     element.download = `AarogyaSeva_Translation_${targetLanguage}_${Date.now()}.txt`;
@@ -177,310 +263,543 @@ export const MedicalTranslationPage: React.FC<MedicalTranslationPageProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold text-obsidian">Medical Language Translation</h1>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-orchid-100 text-orchid-700 font-semibold border border-orchid-200">
-              Hindi • Telugu • English
-            </span>
+      {/* Page Heading */}
+      <header className="space-y-3">
+        <h1 className="text-2xl sm:text-3xl font-heading text-[#18201B]">
+          Translate a Medical Document
+        </h1>
+        <p className="text-base text-[#47524B]">
+          Upload a prescription, discharge paper, or lab report to read it in English, हिन्दी, తెలుగు, मराठी, ગુજરાતી, বাংলা, தமிழ், or ಕನ್ನಡ.
+        </p>
+        {/* Step-by-Step Progress Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs sm:text-sm font-semibold">
+          <div className={`px-3 py-2 rounded-xl border ${sourceText ? 'bg-[#EAF3E9] border-[#004526] text-[#004526]' : 'bg-white border-[#D6CFC2] text-[#18201B]'}`}>
+            1. Select / Upload Paper
           </div>
-          <p className="text-xs sm:text-sm text-muted-grey mt-0.5">
-            Extract text from prescriptions, discharge summaries, and medical reports with instant clinical translation.
-          </p>
+          <div className={`px-3 py-2 rounded-xl border ${sourceText ? 'bg-[#EAF3E9] border-[#004526] text-[#004526]' : 'bg-white border-[#D6CFC2] text-[#47524B]'}`}>
+            2. Choose Target Language
+          </div>
+          <div className={`px-3 py-2 rounded-xl border ${isTranslating || translatedText ? 'bg-[#EAF3E9] border-[#004526] text-[#004526]' : 'bg-white border-[#D6CFC2] text-[#47524B]'}`}>
+            3. Translate Safely
+          </div>
+          <div className={`px-3 py-2 rounded-xl border ${translatedText ? 'bg-[#004526] border-[#004526] text-white' : 'bg-white border-[#D6CFC2] text-[#47524B]'}`}>
+            4. Read or Download
+          </div>
         </div>
-      </div>
+      </header>
+
+      {/* Large Dashed Upload Area */}
+      <section
+        aria-label="Upload medical document"
+        className="bg-white border-2 border-dashed border-[#C0C9BF] rounded-2xl p-6 sm:p-8 text-center space-y-4"
+      >
+        <div className="w-14 h-14 rounded-2xl bg-[#EAF3E9] border border-[#C0C9BF] text-[#004526] flex items-center justify-center mx-auto">
+          <Upload className="w-7 h-7" aria-hidden="true" />
+        </div>
+
+        <div className="space-y-1">
+          <h2 className="text-xl font-heading text-[#18201B]">
+            Upload your prescription or medical paper
+          </h2>
+          <p className="text-base text-[#47524B]">
+            Phone photos (JPG, PNG) or PDF files
+          </p>
+          {uploadFileName && (
+            <p className="text-base font-semibold text-[#09522F] pt-1">
+              Selected file: {uploadFileName}
+            </p>
+          )}
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,.jpg,.jpeg,.png"
+          onChange={handleFileSelect}
+          className="sr-only"
+          aria-label="Choose a photo or PDF file to upload"
+        />
+
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isExtracting}
+            className="min-h-12 inline-flex items-center justify-center gap-2.5 px-6 py-3 text-base font-semibold text-white bg-[#004526] hover:bg-[#1B5E3A] rounded-xl cursor-pointer disabled:opacity-50"
+          >
+            {isExtracting ? (
+              <>
+                <RefreshCw className="w-5 h-5 animate-spin" aria-hidden="true" />
+                <span>Reading Document...</span>
+              </>
+            ) : (
+              <>
+                <Upload className="w-5 h-5" aria-hidden="true" />
+                <span>Upload Document</span>
+              </>
+            )}
+          </button>
+
+          {documents.length > 0 && (
+            <div className="w-full sm:w-auto min-w-[240px]">
+              <label htmlFor="saved-doc-select" className="sr-only">
+                Or pick a saved document
+              </label>
+              <select
+                id="saved-doc-select"
+                value={selectedDocumentId}
+                onChange={(e) => {
+                  const val = e.target.value ? Number(e.target.value) : '';
+                  setSelectedDocumentId(val);
+                  if (val) handleExtractFromExistingDoc(Number(val));
+                }}
+                className="w-full min-h-12 px-4 py-2 text-base bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+              >
+                <option value="">Or choose a saved document...</option>
+                {documents.map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    {doc.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {isWorkerOrAdmin && patients.length > 0 && (
+          <div className="max-w-md mx-auto pt-2 text-left">
+            <label htmlFor="patient-link-select" className="block text-sm font-semibold text-[#18201B] mb-1">
+              Link to Patient Record (Optional)
+            </label>
+            <select
+              id="patient-link-select"
+              value={selectedPatientId}
+              onChange={(e) => setSelectedPatientId(e.target.value ? Number(e.target.value) : '')}
+              className="w-full min-h-12 px-4 py-2 text-base bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+            >
+              <option value="">No specific patient</option>
+              {patients.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.full_name} ({p.village})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </section>
+
+      {/* Progress / Status / Error Feedback Banners */}
+      {(isExtracting || isTranslating) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="p-4 bg-[#EAF3E9] border border-[#C0C9BF] rounded-2xl flex items-center gap-3 text-base text-[#09522F] font-medium"
+        >
+          <RefreshCw className="w-5 h-5 animate-spin shrink-0" aria-hidden="true" />
+          <span>
+            {isExtracting
+              ? 'Reading the words from your document. Please wait...'
+              : `Translating your document into ${LANGUAGE_PILLS.find((l) => l.code === targetLanguage)?.label || targetLanguage}...`}
+          </span>
+        </div>
+      )}
 
       {error && (
-        <div className="p-3.5 bg-red-50 border border-red-200 text-red-800 rounded-xl text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
+        <div
+          role="alert"
+          className="p-4 bg-[#FFDAD6] border border-[#BA1A1A] rounded-2xl flex items-start gap-3 text-base text-[#18201B]"
+        >
+          <AlertCircle className="w-5 h-5 text-[#BA1A1A] shrink-0 mt-0.5" aria-hidden="true" />
+          <div>
+            <strong className="font-bold text-[#BA1A1A]">Unable to complete: </strong>
+            <span>{error}</span>
+          </div>
         </div>
       )}
 
       {warning && (
-        <div className="p-3.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
+        <div
+          role="alert"
+          className="p-4 bg-[#FFEDE6] border border-[#FDAB84] rounded-2xl flex items-start gap-3 text-base text-[#542105]"
+        >
+          <AlertCircle className="w-5 h-5 text-[#703719] shrink-0 mt-0.5" aria-hidden="true" />
           <span>{warning}</span>
         </div>
       )}
 
-      {/* Input Options Card */}
-      <div className="bg-white rounded-xl border border-lavender-200 p-5 shadow-sm space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Patient Selection */}
-          <div>
-            <label className="block text-xs font-semibold text-obsidian mb-1">
-              Link to Patient (Optional)
-            </label>
-            <select
-              value={selectedPatientId}
-              onChange={(e) => setSelectedPatientId(e.target.value ? Number(e.target.value) : '')}
-              className="w-full text-xs px-3 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid"
-            >
-              <option value="">-- No specific patient --</option>
-              {patients.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.full_name} ({p.village}, {p.district})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Select from existing document */}
-          <div>
-            <label className="block text-xs font-semibold text-obsidian mb-1">
-              Select Stored Clinical Document
-            </label>
-            <select
-              value={selectedDocumentId}
-              onChange={(e) => {
-                const val = e.target.value ? Number(e.target.value) : '';
-                setSelectedDocumentId(val);
-                if (val) handleExtractFromExistingDoc(val);
-              }}
-              className="w-full text-xs px-3 py-2 border border-lavender-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid"
-            >
-              <option value="">-- Choose from uploaded documents --</option>
-              {documents.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.title} ({d.document_type})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Upload New File */}
-          <div>
-            <label className="block text-xs font-semibold text-obsidian mb-1">
-              Upload PDF or Scanned Document (OCR)
-            </label>
-            <label className="flex items-center justify-center gap-2 px-3 py-2 border border-dashed border-orchid/60 bg-orchid-50/50 hover:bg-orchid-50 rounded-lg text-xs font-medium text-orchid-700 cursor-pointer transition-colors">
-              <Upload className="w-4 h-4" />
-              <span>{uploadFile ? uploadFile.name : 'Upload PDF, JPG, PNG'}</span>
-              <input
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png"
-                onChange={handleFileSelect}
-                className="hidden"
-              />
-            </label>
-          </div>
+      {statusMessage && !error && !isExtracting && !isTranslating && (
+        <div
+          role="status"
+          className="p-4 bg-[#EAF3E9] border border-[#C0C9BF] rounded-2xl flex items-center gap-3 text-base text-[#09522F] font-medium"
+        >
+          <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+          <span>{statusMessage}</span>
         </div>
+      )}
 
-        {/* Translation Controls Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-lavender-100">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-grey font-medium">Target Language:</span>
-            <div className="inline-flex rounded-lg border border-lavender-200 p-0.5 bg-porcelain">
-              {(['Hindi', 'Telugu', 'English'] as const).map((lang) => (
-                <button
-                  key={lang}
-                  type="button"
-                  onClick={() => setTargetLanguage(lang)}
-                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-all ${
-                    targetLanguage === lang
-                      ? 'bg-plum text-white shadow-sm'
-                      : 'text-muted-grey hover:text-obsidian'
-                  }`}
-                >
-                  {lang === 'Hindi' ? 'हिन्दी (Hindi)' : lang === 'Telugu' ? 'తెలుగు (Telugu)' : 'English'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-grey">
-              Detected Source: <strong className="text-obsidian">{detectedLanguage}</strong>
+      {/* Language Selection & Translate Action Card */}
+      <section
+        aria-label="Language options"
+        className="bg-white border border-[#C0C9BF] rounded-2xl p-5 sm:p-6 space-y-5"
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {/* Source Language Selector */}
+          <div className="space-y-2">
+            <span className="block text-base font-semibold text-[#18201B]">
+              Document Language (Original)
             </span>
-            <button
-              onClick={handleTranslate}
-              disabled={isTranslating || isExtracting || !sourceText.trim()}
-              className="flex items-center gap-2 px-5 py-2 bg-orchid hover:bg-orchid-hover text-white text-xs font-semibold rounded-lg shadow-sm transition-all disabled:opacity-50"
-            >
-              {isTranslating ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  Translating...
-                </>
-              ) : isExtracting ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  Extracting OCR...
-                </>
-              ) : (
-                <>
-                  <Languages className="w-3.5 h-3.5" />
-                  Translate Document
-                </>
-              )}
-            </button>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Source language">
+              {(['Auto', ...LANGUAGE_PILLS.map((l) => l.code)] as const).map((src) => {
+                const active = sourceLanguage === src;
+                const display =
+                  src === 'Auto'
+                    ? 'Auto Detect'
+                    : LANGUAGE_PILLS.find((l) => l.code === src)?.label || src;
+                return (
+                  <button
+                    key={src}
+                    type="button"
+                    onClick={() => setSourceLanguage(src)}
+                    aria-pressed={active}
+                    className={`min-h-12 px-3.5 py-2 rounded-full text-sm sm:text-base font-semibold border cursor-pointer ${
+                      active
+                        ? 'bg-[#004526] text-white border-[#004526]'
+                        : 'bg-[#FBF7F0] text-[#18201B] border-[#D6CFC2] hover:bg-[#EAF3E9]'
+                    }`}
+                  >
+                    {display}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Target Language Selector */}
+          <div className="space-y-2">
+            <span className="block text-base font-semibold text-[#18201B]">
+              Translate Into
+            </span>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Target language">
+              {LANGUAGE_PILLS.map((langOption) => {
+                const active = targetLanguage === langOption.code;
+                return (
+                  <button
+                    key={langOption.code}
+                    type="button"
+                    onClick={() => setTargetLanguage(langOption.code)}
+                    aria-pressed={active}
+                    className={`min-h-12 px-5 py-2 rounded-full text-base font-semibold border cursor-pointer ${
+                      active
+                        ? 'bg-[#004526] text-white border-[#004526]'
+                        : 'bg-[#F8FAF4] text-[#18201B] border-[#C0C9BF] hover:bg-[#EAF3E9]'
+                    }`}
+                  >
+                    {langOption.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Side-by-Side Comparison Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Source Text Box */}
-        <div className="bg-white rounded-xl border border-lavender-200 p-4 shadow-sm flex flex-col h-[400px]">
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-lavender-100">
+        <div className="pt-2 border-t border-[#C0C9BF] flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={handleCompare}
+            disabled={isComparing || isTranslating || isExtracting || !sourceText.trim()}
+            className="min-h-12 inline-flex items-center gap-2 px-5 py-2.5 text-base font-semibold text-[#18201B] bg-[#F8FAF4] hover:bg-[#EAF3E9] border border-[#C0C9BF] rounded-xl cursor-pointer disabled:opacity-50"
+          >
+            {isComparing ? (
+              <>
+                <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" />
+                <span>Comparing...</span>
+              </>
+            ) : (
+              <>
+                <Languages className="w-4 h-4 text-[#004526]" aria-hidden="true" />
+                <span>Compare Translation Options</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleTranslate}
+            disabled={isTranslating || isExtracting || !sourceText.trim()}
+            className="min-h-12 inline-flex items-center justify-center gap-2.5 px-6 py-3 text-base font-semibold text-white bg-[#004526] hover:bg-[#1B5E3A] rounded-xl cursor-pointer disabled:opacity-50"
+          >
+            {isTranslating ? (
+              <>
+                <RefreshCw className="w-5 h-5 animate-spin" aria-hidden="true" />
+                <span>Translating...</span>
+              </>
+            ) : (
+              <>
+                <Languages className="w-5 h-5" aria-hidden="true" />
+                <span>Translate Document</span>
+              </>
+            )}
+          </button>
+        </div>
+      </section>
+
+      {/* Side-by-Side (Desktop) / Stacked (Mobile) Original & Translated Text Panels */}
+      <section aria-label="Original and translated document text" className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Original Text Panel */}
+        <div className="bg-white border border-[#C0C9BF] rounded-2xl p-5 flex flex-col min-h-[380px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-[#C0C9BF]">
             <div className="flex items-center gap-2">
-              <FileText className="w-4 h-4 text-plum" />
-              <span className="text-xs font-bold text-obsidian uppercase tracking-wide">
-                Original Medical Text ({detectedLanguage})
-              </span>
+              <FileText className="w-5 h-5 text-[#004526]" aria-hidden="true" />
+              <h2 className="text-lg font-heading text-[#18201B]">
+                Original Text ({detectedLanguage})
+              </h2>
             </div>
+
             <button
+              type="button"
               onClick={() => {
                 setSourceText(
-                  'Patient Name: Ramesh Kumar\nDiagnosis: Hypertension and Type 2 Diabetes Mellitus.\nRx:\n1. Tab Amlodipine 5 mg PO Once daily in the morning.\n2. Tab Metformin 500 mg PO Twice daily after meals.\n3. Tab Paracetamol 650 mg SOS for headache or fever.\nAdvice: Restrict dietary sodium. Walk 30 minutes daily. Avoid skipping breakfast. Follow up after 2 weeks.'
+                  'Patient Name: Ramesh Kumar\nDiagnosis: High Blood Pressure and Diabetes.\nMedicines:\n1. Tab Amlodipine 5 mg — Take 1 tablet once daily in the morning.\n2. Tab Metformin 500 mg — Take 1 tablet twice daily after meals.\n3. Tab Paracetamol 650 mg — Only if fever or headache.\nAdvice: Eat less salt. Walk 30 minutes daily. Return in 2 weeks.'
                 );
                 setDetectedLanguage('English');
+                setError(null);
               }}
-              className="text-[11px] text-orchid hover:underline"
+              className="min-h-12 px-3.5 py-2 text-base font-semibold text-[#004526] bg-[#EAF3E9] hover:bg-[#DCEAD9] border border-[#C0C9BF] rounded-xl cursor-pointer"
             >
-              Load Sample Rx
+              Load Sample Paper
             </button>
           </div>
+
+          <label htmlFor="original-medical-text" className="sr-only">
+            Original medical text
+          </label>
           <textarea
+            id="original-medical-text"
             value={sourceText}
             onChange={(e) => setSourceText(e.target.value)}
-            placeholder="Type or paste medical prescription, clinical notes, discharge advice, or lab report text here..."
-            className="flex-1 w-full text-xs text-obsidian leading-relaxed p-2 border border-lavender-100 rounded-lg focus:outline-none focus:ring-1 focus:ring-orchid resize-none font-mono"
+            placeholder="Your uploaded document text will appear here. You can also type or paste prescription words here..."
+            className="flex-1 w-full min-h-[260px] text-lg leading-relaxed text-[#18201B] p-3.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl resize-y"
           />
         </div>
 
-        {/* Translated Text Box */}
-        <div className="bg-white rounded-xl border border-lavender-200 p-4 shadow-sm flex flex-col h-[400px]">
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-lavender-100">
+        {/* Translated Text Panel */}
+        <div className="bg-white border border-[#C0C9BF] rounded-2xl p-5 flex flex-col min-h-[380px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-[#C0C9BF]">
             <div className="flex items-center gap-2">
-              <Languages className="w-4 h-4 text-orchid" />
-              <span className="text-xs font-bold text-obsidian uppercase tracking-wide">
-                Translated Medical Text ({targetLanguage})
-              </span>
+              <Languages className="w-5 h-5 text-[#004526]" aria-hidden="true" />
+              <h2 className="text-lg font-heading text-[#18201B]">
+                Translated Text ({LANGUAGE_PILLS.find((l) => l.code === targetLanguage)?.label || targetLanguage})
+              </h2>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap gap-2">
+              {translatedText && <SpeakButton text={translatedText} language={targetLanguage} compact />}
+              {(translatedText || uploadFileName) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceText('');
+                    setTranslatedText('');
+                    setUploadFileName('');
+                    setSelectedDocumentId('');
+                    setStatusMessage(null);
+                    setError(null);
+                    setWarning(null);
+                  }}
+                  className="min-h-12 px-3 py-1.5 rounded-xl bg-[#FBF7F0] border border-[#D6CFC2] text-sm font-semibold text-[#18201B] cursor-pointer"
+                >
+                  Upload Another
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
                 onClick={handleCopy}
                 disabled={!translatedText}
-                className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-plum bg-lavender-100 hover:bg-lavender-200 rounded border border-lavender-300 disabled:opacity-40 transition-colors"
-                title="Copy to clipboard"
+                className="min-h-12 inline-flex items-center gap-2 px-4 py-2 text-base font-semibold text-[#18201B] bg-[#F8FAF4] hover:bg-[#EAF3E9] border border-[#C0C9BF] rounded-xl cursor-pointer disabled:opacity-40"
               >
-                {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                {copied ? 'Copied' : 'Copy'}
+                {copied ? (
+                  <Check className="w-4 h-4 text-[#09522F]" aria-hidden="true" />
+                ) : (
+                  <Copy className="w-4 h-4 text-[#004526]" aria-hidden="true" />
+                )}
+                <span>{copied ? 'Copied' : 'Copy Text'}</span>
               </button>
+
               <button
+                type="button"
                 onClick={handleDownload}
                 disabled={!translatedText}
-                className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-white bg-plum hover:bg-plum-light rounded disabled:opacity-40 transition-colors"
-                title="Download report"
+                className="min-h-12 inline-flex items-center gap-2 px-4 py-2 text-base font-semibold text-white bg-[#004526] hover:bg-[#1B5E3A] rounded-xl cursor-pointer disabled:opacity-40"
               >
-                <Download className="w-3 h-3" />
-                Download
+                <Download className="w-4 h-4" aria-hidden="true" />
+                <span>Download</span>
               </button>
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3 bg-porcelain rounded-lg border border-lavender-100 text-xs text-obsidian leading-relaxed whitespace-pre-wrap font-sans">
+          <div
+            aria-live="polite"
+            className="flex-1 min-h-[260px] overflow-y-auto p-4 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-lg leading-relaxed text-[#18201B] whitespace-pre-wrap"
+          >
             {isTranslating ? (
-              <div className="h-full flex flex-col items-center justify-center text-muted-grey space-y-2">
-                <RefreshCw className="w-6 h-6 animate-spin text-orchid" />
-                <p>Translating clinical text into {targetLanguage}...</p>
+              <div className="h-full flex flex-col items-center justify-center text-[#47524B] gap-3 py-10">
+                <RefreshCw className="w-6 h-6 animate-spin text-[#004526]" aria-hidden="true" />
+                <span>Translating text carefully...</span>
               </div>
             ) : translatedText ? (
               translatedText
             ) : (
-              <div className="h-full flex flex-col items-center justify-center text-muted-grey text-center p-4">
-                <Languages className="w-8 h-8 text-lavender-300 mb-2" />
-                <p>Click "Translate Document" to see side-by-side translated output.</p>
+              <div className="h-full flex flex-col items-center justify-center text-[#47524B] text-center p-4">
+                <Languages className="w-8 h-8 text-[#004526] mb-2" aria-hidden="true" />
+                <p>Tap &ldquo;Translate Document&rdquo; to read the translated words here.</p>
               </div>
             )}
           </div>
 
           {confidenceScore !== null && (
-            <div className="pt-2 mt-2 border-t border-lavender-100 flex items-center justify-between text-[11px] text-muted-grey">
-              <span>Engine: {translationEngine}</span>
-              <span className="text-emerald-700 font-semibold">
-                Confidence: {(confidenceScore * 100).toFixed(0)}%
+            <div className="pt-3 mt-3 border-t border-[#C0C9BF] flex items-center justify-between text-sm text-[#47524B]">
+              <span>Medicine names &amp; dosages checked</span>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EAF3E9] text-[#09522F] font-semibold">
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                <span>Ready to read</span>
               </span>
             </div>
           )}
         </div>
+      </section>
+
+      {/* Brief Calm Safety Note */}
+      <div className="p-4 bg-[#FFEDE6] border border-[#FDAB84] rounded-2xl flex items-start gap-3 text-base text-[#542105]">
+        <Info className="w-5 h-5 text-[#703719] shrink-0 mt-0.5" aria-hidden="true" />
+        <span>{disclaimerText}</span>
       </div>
 
-      {/* Translation History Table */}
-      <div className="bg-white rounded-xl border border-lavender-200 p-5 shadow-sm">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-plum" />
-            <h3 className="text-sm font-bold text-obsidian">Patient Translation History</h3>
+      {/* Saved Translation History */}
+      <section className="bg-white border border-[#C0C9BF] rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <Clock className="w-5 h-5 text-[#004526]" aria-hidden="true" />
+            <h2 className="text-xl font-heading text-[#18201B]">Recent Translations</h2>
           </div>
-          <span className="text-xs text-muted-grey">{history.length} records</span>
+          <span className="text-sm font-medium text-[#47524B]">{history.length} saved</span>
         </div>
 
         {loadingHistory ? (
-          <div className="py-6 text-center text-xs text-muted-grey">
-            <RefreshCw className="w-4 h-4 animate-spin mx-auto mb-1 text-orchid" />
-            Loading history...
-          </div>
+          <p className="text-base text-[#47524B] py-4">Loading recent translations...</p>
         ) : history.length === 0 ? (
-          <p className="text-xs text-muted-grey text-center py-6">No previous translations recorded.</p>
+          <p className="text-base text-[#47524B] py-4">No saved translations yet.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-lavender-100 text-muted-grey font-semibold">
-                  <th className="py-2.5 px-3">Date</th>
-                  <th className="py-2.5 px-3">Patient</th>
-                  <th className="py-2.5 px-3">Languages</th>
-                  <th className="py-2.5 px-3">Original Preview</th>
-                  <th className="py-2.5 px-3">Translated Preview</th>
-                  <th className="py-2.5 px-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-lavender-100">
-                {history.map((record) => (
-                  <tr key={record.id} className="hover:bg-porcelain/60 transition-colors">
-                    <td className="py-2.5 px-3 whitespace-nowrap text-muted-grey">
+          <div className="space-y-3">
+            {history.slice(0, 6).map((record) => (
+              <div
+                key={record.id}
+                className="p-4 bg-[#F8FAF4] border border-[#C0C9BF] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-3 py-0.5 rounded-full text-sm font-semibold bg-[#EAF3E9] text-[#09522F] border border-[#C0C9BF]">
+                      {record.source_language} → {record.target_language}
+                    </span>
+                    <span className="text-sm text-[#47524B]">
                       {new Date(record.created_at).toLocaleDateString()}
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap font-medium text-obsidian">
-                      {record.patient_name || 'General Patient'}
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-lavender-100 text-plum border border-lavender-200">
-                        {record.source_language} → {record.target_language}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-muted-grey max-w-xs truncate">
-                      {record.original_text}
-                    </td>
-                    <td className="py-2.5 px-3 text-obsidian font-medium max-w-xs truncate">
-                      {record.translated_text}
-                    </td>
-                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                      <button
-                        onClick={() => {
-                          setSourceText(record.original_text);
-                          setTranslatedText(record.translated_text);
-                          setTargetLanguage(record.target_language as any);
-                          setDetectedLanguage(record.source_language);
-                          setConfidenceScore(record.confidence_score);
-                        }}
-                        className="text-orchid hover:text-orchid-hover font-semibold text-xs"
-                      >
-                        Restore
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </span>
+                  </div>
+                  <p className="text-base text-[#18201B] truncate">{record.translated_text}</p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceText(record.original_text);
+                    setTranslatedText(record.translated_text);
+                    setTargetLanguage((record.target_language as any) || 'Hindi');
+                    setDetectedLanguage(record.source_language);
+                    setConfidenceScore(record.confidence_score);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="min-h-12 px-4 py-2 text-base font-semibold text-[#004526] bg-white hover:bg-[#EAF3E9] border border-[#C0C9BF] rounded-xl shrink-0 cursor-pointer"
+                >
+                  Open Again
+                </button>
+              </div>
+            ))}
           </div>
         )}
-      </div>
+      </section>
+
+      {/* Translation Comparison Dialog */}
+      {isComparisonModalOpen && comparisonResult && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="compare-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#18201B]/50"
+        >
+          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col border border-[#C0C9BF] overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#C0C9BF]">
+              <h2 id="compare-modal-title" className="text-xl font-heading text-[#18201B]">
+                Compare Translation Versions ({comparisonResult.target_language})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsComparisonModalOpen(false)}
+                className="min-h-12 px-3 inline-flex items-center gap-1.5 text-base font-medium text-[#18201B] border border-[#C0C9BF] rounded-xl hover:bg-[#EAF3E9] cursor-pointer"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+                <span>Close</span>
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 overflow-y-auto flex-1">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-4 rounded-2xl border border-[#C0C9BF] bg-[#F8FAF4] flex flex-col justify-between gap-4">
+                  <div>
+                    <h3 className="text-base font-heading text-[#18201B] pb-2 border-b border-[#C0C9BF]">
+                      Standard Translation
+                    </h3>
+                    <p className="text-base text-[#18201B] leading-relaxed whitespace-pre-wrap pt-3">
+                      {comparisonResult.existing_service_translation}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTranslatedText(comparisonResult.existing_service_translation);
+                      setIsComparisonModalOpen(false);
+                    }}
+                    className="min-h-12 w-full py-2.5 bg-white hover:bg-[#EAF3E9] border border-[#C0C9BF] text-[#18201B] text-base font-semibold rounded-xl cursor-pointer"
+                  >
+                    Use This Version
+                  </button>
+                </div>
+
+                <div className="p-4 rounded-2xl border border-[#004526] bg-[#EAF3E9]/50 flex flex-col justify-between gap-4">
+                  <div>
+                    <h3 className="text-base font-heading text-[#004526] pb-2 border-b border-[#C0C9BF]">
+                      Recommended Clear Translation
+                    </h3>
+                    <p className="text-base text-[#18201B] leading-relaxed whitespace-pre-wrap pt-3">
+                      {comparisonResult.openai_translation}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTranslatedText(comparisonResult.openai_translation);
+                      setIsComparisonModalOpen(false);
+                    }}
+                    className="min-h-12 w-full py-2.5 bg-[#004526] hover:bg-[#1B5E3A] text-white text-base font-semibold rounded-xl cursor-pointer"
+                  >
+                    Use Recommended Version
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

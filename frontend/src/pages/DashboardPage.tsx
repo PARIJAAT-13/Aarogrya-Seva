@@ -1,529 +1,424 @@
-import React, { useState, useEffect } from 'react';
-import { useAuth } from '../context/AuthContext';
-import { api } from '../services/api';
-import { DashboardStats, Patient } from '../types';
-import { MetricCard } from '../components/MetricCard';
+import React from 'react';
 import {
+  FileText,
+  Languages,
+  HeartPulse,
+  BookOpen,
+  Mic,
+  ArrowRight,
+  HeartHandshake,
+  Send,
+  Info,
+  Bell,
   Users,
+  MapPin,
   Stethoscope,
-  ClipboardList,
-  FolderOpen,
-  Pill,
-  Upload,
-  UserPlus,
-  PlusCircle,
-  ArrowUpRight,
-  Loader2,
-  FileCheck,
-  Activity,
-  Sparkles,
-  ShieldAlert,
+  Type,
+  PhoneCall,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip,
-  PieChart,
-  Pie,
-  Cell,
-  Legend,
-} from 'recharts';
+import { useAuth } from '../context/AuthContext';
+import { normalizeAppLanguage, UI_COPY } from '../utils/uiText';
+import { FamilyContextBanner } from '../components/SpeakGuide';
 
 interface DashboardPageProps {
-  onOpenUpload: () => void;
-  onOpenPatientModal: () => void;
-  onOpenPrescriptionModal: () => void;
-  onOpenRecordModal: () => void;
+  onOpenUpload?: () => void;
+  onOpenPatientModal?: () => void;
+  onOpenPrescriptionModal?: () => void;
+  onOpenRecordModal?: () => void;
   setActiveTab: (tab: string) => void;
+  onOpenSevakChat?: (initialQuestion?: string) => void;
 }
 
+const HOME_SUGGESTIONS: Record<string, string[]> = {
+  English: [
+    'Help me understand my report',
+    'I have a question about a symptom',
+    'Find health information',
+    'How do medicine reminders work?',
+  ],
+  Hindi: [
+    'मेरी जांच रिपोर्ट समझने में मदद करें',
+    'मुझे एक लक्षण के बारे में पूछना है',
+    'स्वास्थ्य जानकारी दिखाएं',
+    'दवा अनुस्मारक कैसे काम करता है?',
+  ],
+  Telugu: [
+    'నా రిపోర్ట్ అర్థం చేసుకోవడంలో సహాయం చేయండి',
+    'లక్షణం గురించి ఒక ప్రశ్న ఉంది',
+    'ఆరోగ్య సమాచారం చూపండి',
+    'మందుల రిమైండర్లు ఎలా ఉపయోగించాలి?',
+  ],
+  Marathi: [
+    'माझा अहवाल समजून घेण्यास मदत करा',
+    'मला एका लक्षणाबद्दल प्रश्न विचारायचा आहे',
+    'आरोग्य माहिती शोधा',
+    'औषध आठवण कशी वापरावी?',
+  ],
+  Gujarati: [
+    'મારો રિપોર્ટ સમજવામાં મદદ કરો',
+    'મને એક લક્ષણ વિશે પ્રશ્ન છે',
+    'આરોગ્ય માહિતી શોધો',
+    'દવા રિમાઇન્ડર કેવી રીતે વાપરવું?',
+  ],
+  Bengali: [
+    'আমার রিপোর্ট বুঝতে সাহায্য করুন',
+    'উপসর্গ সম্পর্কে একটি প্রশ্ন আছে',
+    'স্বাস্থ্য তথ্য খুঁজুন',
+    'ওষুধের রিমাইন্ডার কীভাবে কাজ করে?',
+  ],
+  Tamil: [
+    'என் அறிக்கையைப் புரிந்துகொள்ள உதவுங்கள்',
+    'அறிகுறி பற்றி ஒரு கேள்வி உள்ளது',
+    'சுகாதார தகவலைத் தேடு',
+    'மருந்து நினைவூட்டிகள் எப்படி செயல்படுகின்றன?',
+  ],
+  Kannada: [
+    'ನನ್ನ ವರದಿಯನ್ನು ಅರ್ಥಮಾಡಿಕೊಳ್ಳಲು ಸಹಾಯ ಮಾಡಿ',
+    'ರೋಗಲಕ್ಷಣದ ಬಗ್ಗೆ ಒಂದು ಪ್ರಶ್ನೆ ಇದೆ',
+    'ಆರೋಗ್ಯ ಮಾಹಿತಿಯನ್ನು ಹುಡುಕಿ',
+    'ಔಷಧಿ ಜ್ಞಾಪನೆಗಳು ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತವೆ?',
+  ],
+};
+
 export const DashboardPage: React.FC<DashboardPageProps> = ({
-  onOpenUpload,
-  onOpenPatientModal,
-  onOpenPrescriptionModal,
-  onOpenRecordModal,
   setActiveTab,
+  onOpenSevakChat,
 }) => {
-  const { user } = useAuth();
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [recentPatients, setRecentPatients] = useState<Patient[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState('');
+  const { user, selectedLanguage, simpleMode, toggleSimpleMode } = useAuth();
+  const lang = normalizeAppLanguage(selectedLanguage);
+  const copy = UI_COPY[lang].home;
+  const commonCopy = UI_COPY[lang].common;
 
-  const isPatient = user?.role === 'patient';
-  const isWorkerOrAdmin = user?.role === 'healthcare_worker' || user?.role === 'admin';
+  const [homeQuestion, setHomeQuestion] = React.useState('');
+  const firstName = user?.full_name?.split(' ')[0] || '';
 
-  const fetchDashboardData = async () => {
-    setIsLoading(true);
-    try {
-      const statsPromise = api.getDashboardStats();
-      const patientsPromise = isWorkerOrAdmin ? api.listPatients() : Promise.resolve({ items: [] });
-      const [statsData, patientsData] = await Promise.all([statsPromise, patientsPromise]);
-      setStats(statsData);
-      setRecentPatients((patientsData.items || []).slice(0, 5));
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to load clinical dashboard analytics.');
-    } finally {
-      setIsLoading(false);
+  const openSevakWith = (question?: string) => {
+    if (onOpenSevakChat) {
+      onOpenSevakChat(question);
+    } else {
+      setActiveTab('preview_sevak');
     }
   };
 
-  useEffect(() => {
-    fetchDashboardData();
-  }, []);
+  const quickQuestions = HOME_SUGGESTIONS[lang] || HOME_SUGGESTIONS.English;
 
-  if (isLoading) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh]">
-        <div className="w-14 h-14 rounded-2xl bg-[#E9DDF8] flex items-center justify-center mb-3 shadow-soft">
-          <Loader2 className="w-7 h-7 animate-spin text-[#A879E8]" />
-        </div>
-        <p className="text-xs font-bold text-[#352447] tracking-wider uppercase">
-          Synthesizing Clinical Intelligence...
-        </p>
-      </div>
-    );
-  }
-
-  // Fintech-inspired healthcare palette: Electric Orchid, Deep Plum, Champagne, Soft Lavender
-  const palettePieColors = ['#A879E8', '#352447', '#E7D4AE', '#C4A5F5', '#171923'];
+  const serviceCards = [
+    {
+      id: 'ai_simplification',
+      title: copy.cards.understandReportTitle,
+      description: copy.cards.understandReportDesc,
+      cta: copy.cards.understandReportCta,
+      icon: FileText,
+      accent: 'bg-[#EAF3E9] text-[#004526] border-[#C0C9BF]',
+    },
+    {
+      id: 'ai_translation',
+      title: copy.cards.translateDocTitle,
+      description: copy.cards.translateDocDesc,
+      cta: copy.cards.translateDocCta,
+      icon: Languages,
+      accent: 'bg-[#FFEDE6] text-[#C85A32] border-[#FDAB84]',
+    },
+    {
+      id: 'ai_symptoms',
+      title: copy.cards.symptomsTitle,
+      description: copy.cards.symptomsDesc,
+      cta: copy.cards.symptomsCta,
+      icon: HeartPulse,
+      accent: 'bg-[#EAF3E9] text-[#004526] border-[#C0C9BF]',
+    },
+    {
+      id: 'ai_knowledge',
+      title: copy.cards.healthInfoTitle,
+      description: copy.cards.healthInfoDesc,
+      cta: copy.cards.healthInfoCta,
+      icon: BookOpen,
+      accent: 'bg-[#F5EFE4] text-[#542105] border-[#D6CFC2]',
+    },
+    {
+      id: 'preview_sevak',
+      title: copy.cards.voiceHelpTitle,
+      description: copy.cards.voiceHelpDesc,
+      cta: copy.cards.voiceHelpCta,
+      icon: Mic,
+      accent: 'bg-[#FFEDE6] text-[#C85A32] border-[#FDAB84]',
+    },
+  ];
 
   return (
     <div className="space-y-6">
-      {/* Asymmetrical Hero / Welcome Section */}
-      <div className="relative overflow-hidden bg-gradient-to-r from-white via-white to-[#F5F0FC] rounded-3xl border border-[#E9DDF8] p-6 sm:p-8 shadow-soft">
-        {/* Subtle decorative gradient ambient blobs */}
-        <div className="absolute -top-16 -right-16 w-64 h-64 bg-[#A879E8]/10 rounded-full blur-2xl pointer-events-none"></div>
-        <div className="absolute -bottom-10 right-40 w-48 h-48 bg-[#E7D4AE]/20 rounded-full blur-xl pointer-events-none"></div>
+      <FamilyContextBanner onManageFamily={() => setActiveTab('family_profiles')} />
 
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-bold bg-[#E9DDF8] text-[#352447] border border-[#D5BEF4] mb-3 shadow-2xs">
-              <Sparkles className="w-3.5 h-3.5 text-[#A879E8]" />
-              <span>Healthcare Information Platform</span>
+      {/* Warm Deep Forest-Green Welcome Hero */}
+      <section
+        aria-labelledby="home-welcome-heading"
+        className="bg-[#004526] text-white border border-[#00331C] rounded-2xl p-6 sm:p-8 shadow-sm"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="max-w-2xl space-y-4">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1B5E3A] border border-[#2C724B] text-sm font-semibold text-[#EAF3E9]">
+              <HeartPulse className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>AarogyaSeva Community Healthcare</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-black text-[#171923] tracking-tight">
-              Hello, <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#352447] to-[#A879E8]">{user?.full_name || user?.email?.split('@')[0]}</span>
-            </h1>
-            <p className="text-xs sm:text-sm text-[#858392] mt-2 leading-relaxed">
-              {isPatient
-                ? 'Your secure medical command centre. Access diagnostic records, prescription details, and verify health history in one click.'
-                : 'Rural clinical operations and registry console. Monitor village patient records, verify clinical documentation, and coordinate community care.'}
-            </p>
-          </div>
 
-          {/* Quick Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              onClick={onOpenUpload}
-              className="flex items-center gap-2 px-4 py-2.5 text-xs font-bold bg-gradient-to-r from-[#A879E8] to-[#915BDB] hover:from-[#9563D6] hover:to-[#834EC5] text-white rounded-xl shadow-soft hover:shadow-glow-orchid transition-all cursor-pointer"
+            <h1
+              id="home-welcome-heading"
+              className="text-2xl sm:text-4xl font-heading text-white leading-snug"
             >
-              <Upload className="w-4 h-4 text-white" />
-              <span>Upload Document</span>
-            </button>
+              {copy.greeting}
+              {firstName ? `, ${firstName}` : ''} — AarogyaSeva
+            </h1>
 
-            {isWorkerOrAdmin && (
-              <>
-                <button
-                  onClick={onOpenPatientModal}
-                  className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-bold bg-white hover:bg-[#FAF9FC] text-[#352447] border border-[#E9DDF8] hover:border-[#A879E8] rounded-xl transition-all shadow-soft cursor-pointer"
-                >
-                  <UserPlus className="w-4 h-4 text-[#A879E8]" />
-                  <span>Register Patient</span>
-                </button>
-                <button
-                  onClick={onOpenPrescriptionModal}
-                  className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-bold bg-white hover:bg-[#FAF9FC] text-[#352447] border border-[#E9DDF8] hover:border-[#E7D4AE] rounded-xl transition-all shadow-soft cursor-pointer"
-                >
-                  <Pill className="w-4 h-4 text-[#B89759]" />
-                  <span>New Prescription</span>
-                </button>
-                <button
-                  onClick={onOpenRecordModal}
-                  className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-bold bg-white hover:bg-[#FAF9FC] text-[#352447] border border-[#E9DDF8] rounded-xl transition-all shadow-soft cursor-pointer"
-                >
-                  <PlusCircle className="w-4 h-4 text-[#352447]" />
-                  <span>Consultation Note</span>
-                </button>
-              </>
-            )}
+            <p className="text-lg text-[#EAF3E9] leading-relaxed">
+              {copy.subtitle}
+            </p>
 
-            {isPatient && (
-              <>
-                <button
-                  onClick={() => setActiveTab('prescriptions')}
-                  className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-bold bg-white hover:bg-[#FAF9FC] text-[#352447] border border-[#E9DDF8] rounded-xl transition-all shadow-soft cursor-pointer"
-                >
-                  <Pill className="w-4 h-4 text-[#B89759]" />
-                  <span>View Prescriptions</span>
-                </button>
-                <button
-                  onClick={() => setActiveTab('documents')}
-                  className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-bold bg-white hover:bg-[#FAF9FC] text-[#352447] border border-[#E9DDF8] rounded-xl transition-all shadow-soft cursor-pointer"
-                >
-                  <FolderOpen className="w-4 h-4 text-[#A879E8]" />
-                  <span>Clinical Records</span>
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {errorMsg && (
-        <div className="p-4 bg-red-50 text-red-700 text-xs rounded-2xl border border-red-200 flex items-center gap-2">
-          <ShieldAlert className="w-4 h-4 shrink-0 text-red-500" />
-          <span>{errorMsg}</span>
-        </div>
-      )}
-
-      {/* Metric Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {isWorkerOrAdmin ? (
-          <>
-            <MetricCard
-              title="Registered Patients"
-              value={stats?.total_patients ?? 0}
-              subtitle="Rural registry census"
-              icon={Users}
-              variant="orchid"
-              badge="Active Registry"
-              onClick={() => setActiveTab('patients')}
-            />
-            <MetricCard
-              title="Healthcare Workers"
-              value={stats?.total_healthcare_workers ?? 0}
-              subtitle="Physicians & field nurses"
-              icon={Stethoscope}
-              variant="plum"
-              badge="Care Team"
-              onClick={() => setActiveTab('workers')}
-            />
-            <MetricCard
-              title="Prescriptions Issued"
-              value={stats?.total_prescriptions ?? 0}
-              subtitle="Verified treatment regimens"
-              icon={ClipboardList}
-              variant="champagne"
-              badge="Clinical Records"
-              onClick={() => setActiveTab('records')}
-            />
-            <MetricCard
-              title="Medical Documents"
-              value={stats?.total_medical_documents ?? 0}
-              subtitle="Encrypted lab & chart files"
-              icon={FolderOpen}
-              variant="lavender"
-              badge="Cloud Stored"
-              onClick={() => setActiveTab('documents')}
-            />
-          </>
-        ) : (
-          <>
-            <MetricCard
-              title="Health Profile Status"
-              value="Verified"
-              subtitle={user?.facility_or_village || 'Primary Health Center'}
-              icon={Users}
-              variant="orchid"
-              badge="Enrolled"
-              onClick={() => setActiveTab('profile')}
-            />
-            <MetricCard
-              title="Active Prescriptions"
-              value={stats?.total_prescriptions ?? 0}
-              subtitle="Medication schedule logs"
-              icon={Pill}
-              variant="champagne"
-              badge="Authorized"
-              onClick={() => setActiveTab('prescriptions')}
-            />
-            <MetricCard
-              title="Medical Documents"
-              value={stats?.total_medical_documents ?? 0}
-              subtitle="Diagnostic scans & PDFs"
-              icon={FolderOpen}
-              variant="lavender"
-              badge="Encrypted"
-              onClick={() => setActiveTab('documents')}
-            />
-            <MetricCard
-              title="Clinical Encounters"
-              value={stats?.total_prescriptions ?? 0}
-              subtitle="Documented doctor visits"
-              icon={ClipboardList}
-              variant="plum"
-              badge="History"
-              onClick={() => setActiveTab('records')}
-            />
-          </>
-        )}
-      </div>
-
-      {/* Advanced Visualizations Section */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Trend Area Chart */}
-        <div className="lg:col-span-2 bg-white p-6 rounded-3xl border border-[#E9DDF8] shadow-soft flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-extrabold text-[#171923]">Healthcare Enrolment & Clinical Volume</h3>
-                <span className="text-[10px] font-bold text-[#352447] bg-[#E9DDF8] px-2.5 py-0.5 rounded-full border border-[#D5BEF4]">
-                  Live Telemetry
-                </span>
-              </div>
-              <p className="text-xs text-[#858392] mt-0.5">Monthly trajectory of community patients and healthcare practitioner registrations</p>
-            </div>
-            <div className="hidden sm:flex items-center gap-3 text-xs">
-              <span className="flex items-center gap-1.5 font-bold text-[#A879E8]">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#A879E8]"></span>
-                Patients
-              </span>
-              <span className="flex items-center gap-1.5 font-bold text-[#352447]">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#352447]"></span>
-                Workers
-              </span>
-            </div>
-          </div>
-
-          <div className="h-68 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={stats?.registration_trend || []}
-                margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
-              >
-                <defs>
-                  <linearGradient id="orchidGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#A879E8" stopOpacity={0.45} />
-                    <stop offset="95%" stopColor="#A879E8" stopOpacity={0.0} />
-                  </linearGradient>
-                  <linearGradient id="plumGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#352447" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#352447" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#858392' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: '#858392' }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#171923',
-                    borderRadius: '14px',
-                    boxShadow: '0 8px 24px rgba(23, 25, 35, 0.25)',
-                    border: '1px solid #352447',
-                    fontSize: '12px',
-                    color: '#FAF9FC',
-                  }}
-                  itemStyle={{ color: '#FAF9FC' }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="patients"
-                  name="Patients"
-                  stroke="#A879E8"
-                  strokeWidth={3}
-                  fillOpacity={1}
-                  fill="url(#orchidGrad)"
-                />
-                <Area
-                  type="monotone"
-                  dataKey="workers"
-                  name="Healthcare Workers"
-                  stroke="#352447"
-                  strokeWidth={2.5}
-                  fillOpacity={1}
-                  fill="url(#plumGrad)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Clinical Document Distribution Chart */}
-        <div className="bg-white p-6 rounded-3xl border border-[#E9DDF8] shadow-soft flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-sm font-extrabold text-[#171923]">Document Taxonomy</h3>
-              <span className="text-[10px] font-bold text-[#8A6729] bg-[#F8F3EA] px-2 py-0.5 rounded-full border border-[#E7D4AE]">
-                Classified
-              </span>
-            </div>
-            <p className="text-xs text-[#858392]">Stored medical files by clinical classification</p>
-          </div>
-
-          <div className="h-60 w-full flex-1 mt-2">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={stats?.document_distribution || []}
-                  dataKey="value"
-                  nameKey="name"
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={52}
-                  outerRadius={78}
-                  paddingAngle={5}
-                >
-                  {(stats?.document_distribution || []).map((_, index) => (
-                    <Cell
-                      key={`cell-${index}`}
-                      fill={palettePieColors[index % palettePieColors.length]}
-                    />
-                  ))}
-                </Pie>
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#171923',
-                    borderRadius: '12px',
-                    border: '1px solid #352447',
-                    fontSize: '12px',
-                    color: '#FAF9FC',
-                  }}
-                  itemStyle={{ color: '#FAF9FC' }}
-                />
-                <Legend iconType="circle" wrapperStyle={{ fontSize: '11px', paddingTop: '12px' }} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
-
-      {/* Bottom Section: Dual Column for Recent Documents & Recent Registrations / Activity */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Left Column: Recent Medical Documents */}
-        <div className="bg-white p-6 rounded-3xl border border-[#E9DDF8] shadow-soft flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="text-sm font-extrabold text-[#171923]">Recent Clinical Documents</h3>
-                <p className="text-xs text-[#858392]">Verified prescriptions, diagnostic records & discharge summaries</p>
-              </div>
+            <div className="pt-1 flex flex-wrap gap-3">
               <button
-                onClick={() => setActiveTab('documents')}
-                className="text-xs font-bold text-[#A879E8] hover:text-[#834EC5] flex items-center gap-1 transition-colors cursor-pointer"
+                type="button"
+                onClick={() => setActiveTab('health_help')}
+                className="min-h-12 inline-flex items-center justify-center gap-2.5 px-6 py-3 text-base font-semibold text-white bg-[#C85A32] hover:bg-[#B04A24] rounded-xl shadow-sm cursor-pointer"
               >
-                <span>View All</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
+                <HeartPulse className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <span>{copy.getHelpBtn}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleSimpleMode}
+                aria-pressed={simpleMode}
+                className={`min-h-12 inline-flex items-center gap-2 px-4 py-2.5 text-sm sm:text-base font-semibold rounded-xl border cursor-pointer ${
+                  simpleMode
+                    ? 'bg-[#FFEDE6] text-[#542105] border-[#FDAB84]'
+                    : 'bg-[#1B5E3A] text-white border-[#2C724B] hover:bg-[#246C45]'
+                }`}
+              >
+                <Type className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{simpleMode ? commonCopy.simpleModeOn : commonCopy.simpleModeOff}</span>
               </button>
             </div>
+          </div>
 
-            <div className="divide-y divide-[#FAF9FC]">
-              {stats?.recent_documents && stats.recent_documents.length > 0 ? (
-                stats.recent_documents.map((doc) => (
-                  <div
-                    key={doc.id}
-                    className="py-3 flex items-center justify-between hover:bg-[#FAF9FC] rounded-2xl px-2.5 transition-colors"
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="p-2.5 rounded-xl bg-[#E9DDF8] text-[#352447] shrink-0 shadow-2xs">
-                        <FileCheck className="w-4 h-4 text-[#352447]" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-[#171923] truncate">{doc.title}</div>
-                        <div className="text-[11px] text-[#858392] truncate mt-0.5">
-                          Patient: <span className="font-semibold text-[#352447]">{doc.patient_name}</span> •{' '}
-                          {doc.original_filename}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0 ml-3">
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#E9DDF8] text-[#352447] capitalize border border-[#D5BEF4]">
-                        {doc.document_type.replace('_', ' ')}
-                      </span>
-                      <div className="text-[10px] text-[#858392] mt-1 font-medium">
-                        {new Date(doc.upload_date).toLocaleDateString()}
-                      </div>
-                    </div>
+          <div className="hidden lg:flex flex-col justify-center bg-[#F5EFE4] text-[#18201B] border border-[#D6CFC2] rounded-2xl p-5 max-w-xs shrink-0 space-y-2">
+            <div className="flex items-center gap-2 font-heading text-lg text-[#004526]">
+              <HeartHandshake className="w-5 h-5 text-[#C85A32]" aria-hidden="true" />
+              <span>Sevak</span>
+            </div>
+            <p className="text-sm text-[#47524B]">
+              {copy.sevakIntro}
+            </p>
+            <button
+              type="button"
+              onClick={() => openSevakWith()}
+              className="min-h-12 px-4 py-2 rounded-xl bg-[#004526] hover:bg-[#1B5E3A] text-white text-sm font-semibold cursor-pointer"
+            >
+              {copy.sevakFullBtn}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Main 5 Service Cards */}
+      <section aria-label={copy.servicesHeading} className="space-y-3">
+        <h2 className="text-xl sm:text-2xl font-heading text-[#18201B]">
+          {copy.servicesHeading}
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {serviceCards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => setActiveTab(card.id)}
+                className="text-left bg-white hover:bg-[#EAF3E9]/40 border border-[#D6CFC2] hover:border-[#004526] rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col justify-between gap-4 cursor-pointer min-h-[164px]"
+              >
+                <div className="flex items-start gap-4">
+                  <div className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${card.accent}`}>
+                    <Icon className="w-6 h-6" aria-hidden="true" />
                   </div>
-                ))
-              ) : (
-                <div className="text-center py-10 text-xs text-[#858392]">
-                  No clinical documents stored. Click "Upload Document" to add files.
+                  <div className="space-y-1">
+                    <h3 className="text-lg sm:text-xl font-heading text-[#18201B] leading-snug">
+                      {card.title}
+                    </h3>
+                    <p className="text-sm sm:text-base text-[#47524B] leading-relaxed">
+                      {card.description}
+                    </p>
+                  </div>
                 </div>
-              )}
+
+                <div className="pt-3 border-t border-[#E6ECE5] flex items-center justify-between text-base font-semibold text-[#004526]">
+                  <span>{card.cta}</span>
+                  <ArrowRight className="w-5 h-5 shrink-0 text-[#C85A32]" aria-hidden="true" />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Visible Sevak Assistant Section */}
+      <section
+        aria-labelledby="home-sevak-heading"
+        className="bg-[#F5EFE4] border border-[#D6CFC2] rounded-2xl p-5 sm:p-7 shadow-sm space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-[#004526] text-white flex items-center justify-center shrink-0">
+              <HeartHandshake className="w-6 h-6" aria-hidden="true" />
             </div>
+            <div className="space-y-1">
+              <h2 id="home-sevak-heading" className="text-xl sm:text-2xl font-heading text-[#18201B]">
+                {copy.sevakIntro}
+              </h2>
+              <p className="text-sm sm:text-base text-[#47524B]">
+                {UI_COPY[lang].disclaimer}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => openSevakWith()}
+            className="min-h-12 inline-flex items-center justify-center gap-2 px-5 py-2.5 text-base font-semibold text-white bg-[#004526] hover:bg-[#1B5E3A] rounded-xl cursor-pointer shrink-0"
+          >
+            <HeartHandshake className="w-5 h-5" aria-hidden="true" />
+            <span>{copy.sevakFullBtn}</span>
+          </button>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            openSevakWith(homeQuestion.trim() || undefined);
+          }}
+          className="flex flex-col sm:flex-row gap-2.5"
+        >
+          <label htmlFor="home-sevak-input" className="sr-only">
+            {copy.sevakPlaceholder}
+          </label>
+          <input
+            id="home-sevak-input"
+            type="text"
+            value={homeQuestion}
+            onChange={(e) => setHomeQuestion(e.target.value)}
+            placeholder={copy.sevakPlaceholder}
+            className="flex-1 min-h-12 px-4 py-3 text-base bg-white border border-[#D6CFC2] rounded-xl text-[#18201B]"
+          />
+          <button
+            type="submit"
+            className="min-h-12 inline-flex items-center justify-center gap-2 px-6 py-3 text-base font-semibold text-white bg-[#C85A32] hover:bg-[#B04A24] rounded-xl cursor-pointer shrink-0"
+          >
+            <Send className="w-4 h-4" aria-hidden="true" />
+            <span>{copy.sevakSend}</span>
+          </button>
+        </form>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {quickQuestions.map((q) => (
+            <button
+              key={q}
+              type="button"
+              onClick={() => openSevakWith(q)}
+              className="min-h-12 px-4 py-3 text-left text-base font-medium text-[#18201B] bg-white hover:bg-[#EAF3E9] border border-[#D6CFC2] rounded-xl flex items-center justify-between gap-2 cursor-pointer"
+            >
+              <span>{q}</span>
+              <ArrowRight className="w-4 h-4 text-[#C85A32] shrink-0" aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+
+        <p className="text-sm text-[#47524B] flex items-center gap-2">
+          <Info className="w-4 h-4 text-[#004526] shrink-0" aria-hidden="true" />
+          <span>{UI_COPY[lang].disclaimer}</span>
+        </p>
+      </section>
+
+      {/* Daily Care, Family & Verified Local Health Shortcuts */}
+      <section aria-label={copy.dailyCareHeading} className="space-y-3">
+        <h2 className="text-xl font-heading text-[#18201B]">
+          {copy.dailyCareHeading}
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab('preview_reminders')}
+            className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
+          >
+            <Bell className="w-6 h-6 text-[#C85A32]" aria-hidden="true" />
+            <h3 className="font-heading text-lg text-[#18201B]">Medicine &amp; Visits</h3>
+            <p className="text-sm text-[#47524B]">Track daily tablets and clinic follow-up dates.</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('family_profiles')}
+            className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
+          >
+            <Users className="w-6 h-6 text-[#004526]" aria-hidden="true" />
+            <h3 className="font-heading text-lg text-[#18201B]">Family Profiles</h3>
+            <p className="text-sm text-[#47524B]">Separate records for children and elders.</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('resources')}
+            className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
+          >
+            <MapPin className="w-6 h-6 text-[#004526]" aria-hidden="true" />
+            <h3 className="font-heading text-lg text-[#18201B]">Verified Facilities</h3>
+            <p className="text-sm text-[#47524B]">Search PHCs, hospitals, and 108 / 104 helplines.</p>
+          </button>
+
+          {user?.role !== 'patient' ? (
+            <button
+              type="button"
+              onClick={() => setActiveTab('asha_mode')}
+              className="text-left bg-[#EAF3E9] hover:bg-[#DCEAD9] border border-[#004526] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
+            >
+              <Stethoscope className="w-6 h-6 text-[#004526]" aria-hidden="true" />
+              <h3 className="font-heading text-lg text-[#004526]">ASHA / Worker Mode</h3>
+              <p className="text-sm text-[#18201B]">View assigned consented patients &amp; follow-ups.</p>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setActiveTab('documents')}
+              className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
+            >
+              <FileText className="w-6 h-6 text-[#004526]" aria-hidden="true" />
+              <h3 className="font-heading text-lg text-[#18201B]">My Documents</h3>
+              <p className="text-sm text-[#47524B]">Upload prescriptions and keep key guides offline.</p>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Calm, Clearly Visible Emergency Guidance Area */}
+      <section
+        aria-label="Urgent medical guidance"
+        className="bg-[#FFEDE6] border border-[#FDAB84] rounded-2xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4"
+      >
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-white border border-[#FDAB84] text-[#C85A32] flex items-center justify-center shrink-0">
+            <PhoneCall className="w-5 h-5" aria-hidden="true" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-heading text-[#542105]">
+              {copy.urgentTitle}
+            </h2>
+            <p className="text-base text-[#542105] leading-relaxed">
+              {copy.urgentBody}
+            </p>
           </div>
         </div>
 
-        {/* Right Column: Recent Patients or System Activity */}
-        <div className="bg-white p-6 rounded-3xl border border-[#E9DDF8] shadow-soft flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="text-sm font-extrabold text-[#171923]">
-                  {isWorkerOrAdmin ? 'Recent Patient Registrations' : 'Security & Event Audit Log'}
-                </h3>
-                <p className="text-xs text-[#858392]">
-                  {isWorkerOrAdmin ? 'Newly enrolled village patients in healthcare registry' : 'Real-time authenticated clinical events'}
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#352447] bg-[#E9DDF8] px-2.5 py-0.5 rounded-full border border-[#D5BEF4]">
-                <Activity className="w-3.5 h-3.5 text-[#A879E8]" />
-                <span>Live Stream</span>
-              </div>
-            </div>
-
-            {isWorkerOrAdmin && recentPatients.length > 0 ? (
-              <div className="divide-y divide-[#FAF9FC]">
-                {recentPatients.map((pat) => (
-                  <div
-                    key={pat.id}
-                    className="py-3 flex items-center justify-between hover:bg-[#FAF9FC] rounded-2xl px-2.5 transition-colors"
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#A879E8] to-[#6E42AA] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-soft">
-                        {pat.full_name.charAt(0)}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-[#171923] truncate">{pat.full_name}</div>
-                        <div className="text-[11px] text-[#858392] truncate mt-0.5">
-                          Village {pat.village}, {pat.district} • {pat.preferred_language}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0 ml-3">
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F8F3EA] text-[#8A6729] border border-[#E7D4AE]">
-                        {pat.gender}
-                      </span>
-                      <div className="text-[10px] text-[#858392] mt-1 font-mono">
-                        #{pat.id}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="divide-y divide-[#FAF9FC]">
-                {stats?.recent_activities && stats.recent_activities.length > 0 ? (
-                  stats.recent_activities.slice(0, 5).map((act) => (
-                    <div
-                      key={act.id}
-                      className="py-2.5 flex items-start justify-between text-xs hover:bg-[#FAF9FC] rounded-2xl px-2.5 transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-semibold text-[#171923] leading-snug">
-                          <span className="font-bold text-[#352447]">{act.user_name || 'System'}</span>:{' '}
-                          {act.details}
-                        </div>
-                        <div className="text-[10px] text-[#858392] mt-0.5 capitalize">
-                          {act.action.replace(/_/g, ' ').toLowerCase()} • {act.user_role?.replace('_', ' ')}
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-mono text-[#858392] shrink-0 ml-3">
-                        {new Date(act.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                    </div>
-                  ))
-                ) : (
-                  <div className="text-center py-10 text-xs text-[#858392]">No recent system events logged.</div>
-                )}
-              </div>
-            )}
-          </div>
+        <div className="min-h-12 inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-white border border-[#FDAB84] text-[#542105] text-base font-semibold rounded-xl shrink-0">
+          <PhoneCall className="w-4 h-4 text-[#C85A32]" aria-hidden="true" />
+          <span>{copy.urgentBadge}</span>
         </div>
-      </div>
+      </section>
     </div>
   );
 };

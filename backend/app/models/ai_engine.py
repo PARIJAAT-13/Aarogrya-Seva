@@ -32,6 +32,31 @@ class TranslationHistory(Base):
     user = relationship("User", foreign_keys=[user_id])
 
 
+class SimplificationHistory(Base):
+    __tablename__ = "simplification_histories"
+
+    id = Column(Integer, primary_key=True, index=True)
+    patient_id = Column(Integer, ForeignKey("patient_profiles.id", ondelete="CASCADE"), nullable=True, index=True)
+    document_id = Column(Integer, ForeignKey("medical_documents.id", ondelete="SET NULL"), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    target_language = Column(String(50), default="English", nullable=False)
+    original_text = Column(Text, nullable=False)
+    simplified_text = Column(Text, nullable=False)
+
+    identified_terms_json = Column(Text, nullable=False, default="[]")
+    preserved_elements_json = Column(Text, nullable=False, default="{}")
+    uncertain_flags_json = Column(Text, nullable=True, default="[]")
+
+    ai_engine = Column(String(100), default="AarogyaSeva Medical AI", nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    # Relationships
+    patient = relationship("PatientProfile", backref="simplifications")
+    document = relationship("MedicalDocument", backref="simplifications")
+    user = relationship("User", foreign_keys=[user_id])
+
+
 class ExtractedMedicalEntity(Base):
     __tablename__ = "extracted_medical_entities"
 

@@ -1,5 +1,6 @@
 import os
 import json
+import logging
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, Query
 from sqlalchemy.orm import Session
@@ -7,6 +8,7 @@ from sqlalchemy import func, or_
 
 from app.database.session import get_db
 from app.core.dependencies import get_current_user, get_current_active_user, get_admin_user
+from app.core.rate_limit import enforce_ai_rate_limit
 from app.models.user import User, UserRole
 from app.models.document import MedicalDocument
 from app.models.patient import PatientProfile
@@ -52,6 +54,7 @@ from app.services.openai_service import OpenAIService
 from app.services.audit_service import log_activity
 
 router = APIRouter(prefix="/ai", tags=["AI Medical Assistant"])
+logger = logging.getLogger("aarogya_ai_api")
 
 
 def _verify_patient_ai_scope(
@@ -144,7 +147,7 @@ async def extract_document_text(
 @router.post("/translate", response_model=TranslationResponse)
 def translate_medical_text(
     payload: TranslationRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(enforce_ai_rate_limit),
     db: Session = Depends(get_db)
 ):
     """
@@ -283,7 +286,7 @@ def get_translation_detail(
 @router.post("/translate/compare", response_model=TranslationComparisonResponse)
 def compare_translation_quality(
     payload: TranslationComparisonRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(enforce_ai_rate_limit),
     db: Session = Depends(get_db)
 ):
     """
@@ -308,6 +311,7 @@ def compare_translation_quality(
             )
             openai_trans = openai_res.get("translated_text", "")
         except Exception as e:
+            logger.warning("OpenAI comparison unavailable (%s, status=%s).", type(e).__name__, getattr(e, "status_code", None))
             openai_trans = f"[OpenAI API unavailable ({type(e).__name__})]"
     else:
         openai_trans = f"[OpenAI not configured - showing local baseline]: {existing_trans}"
@@ -327,7 +331,7 @@ def compare_translation_quality(
 @router.post("/simplify", response_model=SimplificationResponse)
 def simplify_medical_text(
     payload: SimplificationRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(enforce_ai_rate_limit),
     db: Session = Depends(get_db)
 ):
     """
@@ -486,7 +490,7 @@ def get_simplification_detail(
 @router.post("/guidance", response_model=GuidanceResponse)
 def get_contextual_medical_guidance(
     payload: GuidanceRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(enforce_ai_rate_limit),
     db: Session = Depends(get_db)
 ):
     """
@@ -500,8 +504,8 @@ def get_contextual_medical_guidance(
                 language=payload.language or "English"
             )
             return GuidanceResponse(**res)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("OpenAI guidance unavailable (%s, status=%s); using fallback.", type(e).__name__, getattr(e, "status_code", None))
 
     # High-quality fallback guidance
     res = {
@@ -523,7 +527,7 @@ def get_contextual_medical_guidance(
 @router.post("/extract-entities", response_model=EntityExtractionResponse)
 def extract_medical_entities(
     payload: EntityExtractionRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(enforce_ai_rate_limit),
     db: Session = Depends(get_db)
 ):
     """
@@ -714,7 +718,7 @@ def get_symptom_detail(
 @router.post("/symptoms/explain", response_model=SymptomExplainResponse)
 def explain_symptom_ai(
     payload: SymptomExplainRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(enforce_ai_rate_limit),
     db: Session = Depends(get_db)
 ):
     """
@@ -729,8 +733,8 @@ def explain_symptom_ai(
                 language=payload.language or "English"
             )
             return SymptomExplainResponse(**res)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("OpenAI symptom explanation unavailable (%s, status=%s); using fallback.", type(e).__name__, getattr(e, "status_code", None))
 
     # Check database for existing symptom match
     db_sym = db.query(SymptomInformation).filter(

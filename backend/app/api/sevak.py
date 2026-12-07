@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user
+from app.core.rate_limit import enforce_ai_rate_limit
 from app.database.session import get_db
 from app.models.milestone3 import FamilyMember, SevakConversation, SevakMessage
 from app.models.user import User
@@ -94,7 +95,7 @@ def chat_with_sevak(
     payload: SevakChatRequest,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(enforce_ai_rate_limit),
 ):
     """Send a question to Sevak, persist conversation history, and return safety-checked structured guidance."""
     if payload.family_member_id is not None:

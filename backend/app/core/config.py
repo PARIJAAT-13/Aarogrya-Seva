@@ -45,9 +45,12 @@ class Settings(BaseSettings):
         "http://127.0.0.1:4173",
     ]
 
-    # Milestone 2: OpenAI API Configuration
+    # Milestone 2: OpenAI API Configuration & Cost Controls
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-5.4-mini"
+    OPENAI_MAX_OUTPUT_TOKENS: int = 1000
+    AI_RATE_LIMIT_PER_MINUTE: int = 20
+    AI_DAILY_LIMIT_PER_USER: int = 200
 
     @field_validator("DATABASE_URL", mode="before")
     @classmethod

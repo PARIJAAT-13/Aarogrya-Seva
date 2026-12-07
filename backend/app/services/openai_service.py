@@ -76,6 +76,26 @@ class OpenAIService:
         return openai.OpenAI(api_key=key, timeout=30.0)
 
     @classmethod
+    def get_max_output_tokens(cls) -> int:
+        """Returns configured output token cap per request for cost control."""
+        val = getattr(settings, "OPENAI_MAX_OUTPUT_TOKENS", 1000) or int(os.getenv("OPENAI_MAX_OUTPUT_TOKENS", "1000"))
+        return max(128, min(int(val), 4096))
+
+    @classmethod
+    def _log_safe_openai_error(cls, context: str, err: Exception, model: str) -> None:
+        """Logs OpenAI failure type and HTTP status cleanly without exposing keys or medical content."""
+        status_code = getattr(err, "status_code", None)
+        err_code = getattr(err, "code", None)
+        logger.warning(
+            "OpenAI %s unavailable (%s, status=%s, code=%s, model=%s).",
+            context,
+            type(err).__name__,
+            status_code,
+            err_code,
+            model,
+        )
+
+    @classmethod
     def _call_openai_responses_api(
         cls,
         instructions: str,
@@ -89,14 +109,16 @@ class OpenAIService:
         """
         client = cls.get_client(custom_key=custom_key)
         model = target_model or cls.get_active_model()
+        max_tokens = cls.get_max_output_tokens()
 
         # Primary: Official Responses API
         try:
-            logger.info(f"Dispatching request to OpenAI Responses API with model: {model}")
+            logger.info("Dispatching request to OpenAI Responses API with model: %s", model)
             response = client.responses.create(
                 model=model,
                 instructions=instructions,
                 input=user_input,
+                max_output_tokens=max_tokens,
             )
             cls._active_model_used = model
             # Response in OpenAI SDK exposes output_text property
@@ -117,7 +139,7 @@ class OpenAIService:
             if "model" in err_msg and ("not found" in err_msg or "does not exist" in err_msg or "unsupported" in err_msg or "does not have access" in err_msg):
                 fallback_model = "gpt-4o-mini"
                 if model != fallback_model:
-                    logger.warning(f"Model '{model}' is not accessible on the account. Routing to accessible model '{fallback_model}'...")
+                    logger.warning("Configured model '%s' inaccessible; routing to fallback model '%s'.", model, fallback_model)
                     cls._active_model_used = fallback_model
                     return cls._call_openai_responses_api(
                         instructions=instructions,
@@ -125,7 +147,12 @@ class OpenAIService:
                         target_model=fallback_model,
                         custom_key=custom_key,
                     )
+            cls._log_safe_openai_error("responses", bre, model)
             raise bre
+
+        except (openai.AuthenticationError, openai.RateLimitError, openai.APITimeoutError, openai.APIConnectionError) as api_err:
+            cls._log_safe_openai_error("responses", api_err, model)
+            raise api_err
 
         except (AttributeError, NotImplementedError):
             # Fallback to chat completions if responses endpoint is unsupported in environment
@@ -138,6 +165,7 @@ class OpenAIService:
                     {"role": "user", "content": user_input},
                 ],
                 temperature=0.2,
+                max_tokens=max_tokens,
             )
             return completion.choices[0].message.content or ""
 
@@ -617,10 +645,10 @@ class OpenAIService:
                         "disclaimer": disclaimers.get(lang, disclaimers["English"]),
                         "ai_generated": True,
                     }
-            except (openai.RateLimitError, openai.APITimeoutError, openai.APIConnectionError, openai.AuthenticationError) as api_err:
-                logger.warning(f"Sevak OpenAI call unavailable ({type(api_err).__name__}); using safe fallback.")
+            except (openai.RateLimitError, openai.APITimeoutError, openai.APIConnectionError, openai.AuthenticationError, openai.PermissionDeniedError, openai.BadRequestError, openai.NotFoundError) as api_err:
+                cls._log_safe_openai_error("Sevak", api_err, cls.get_active_model())
             except Exception as exc:
-                logger.warning(f"Sevak unexpected error ({type(exc).__name__}); using safe fallback.")
+                cls._log_safe_openai_error("Sevak", exc, cls.get_active_model())
 
         # Safe deterministic localized fallback
         next_tab = "ai_symptoms"

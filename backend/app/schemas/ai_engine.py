@@ -15,7 +15,7 @@ class TextExtractionResponse(BaseModel):
 
 # --- Medical Translation ---
 class TranslationRequest(BaseModel):
-    text: str = Field(..., min_length=2, description="Medical text to translate")
+    text: str = Field(..., min_length=2, max_length=5000, description="Medical text to translate")
     target_language: str = Field(..., description="Target language: Hindi, Telugu, or English")
     source_language: Optional[str] = Field("auto", description="Source language: auto, English, Hindi, Telugu")
     patient_id: Optional[int] = None
@@ -63,7 +63,7 @@ class SimplifiedTermItem(BaseModel):
     clinical_context: Optional[str] = None
 
 class SimplificationRequest(BaseModel):
-    text: str = Field(..., min_length=2, description="Medical text or clinical notes to simplify")
+    text: str = Field(..., min_length=2, max_length=5000, description="Medical text or clinical notes to simplify")
     target_language: Optional[str] = Field("English", description="Target language: English, Hindi, Telugu")
     patient_id: Optional[int] = None
     document_id: Optional[int] = None
@@ -109,7 +109,7 @@ class MedicationEntity(BaseModel):
     duration: Optional[str] = None
 
 class EntityExtractionRequest(BaseModel):
-    text: str = Field(..., min_length=2, description="Clinical text, prescription, or report text to extract entities from")
+    text: str = Field(..., min_length=2, max_length=5000, description="Clinical text, prescription, or report text to extract entities from")
     patient_id: Optional[int] = None
     document_id: Optional[int] = None
     source_type: Optional[str] = "prescription"
@@ -250,7 +250,7 @@ class AIDashboardStats(BaseModel):
 
 # --- Context-Based Medical Guidance ---
 class GuidanceRequest(BaseModel):
-    clinical_context: str = Field(..., min_length=2, description="Clinical context or prescription details")
+    clinical_context: str = Field(..., min_length=2, max_length=4000, description="Clinical context or prescription details")
     language: Optional[str] = "English"
 
 class GuidanceResponse(BaseModel):
@@ -266,7 +266,7 @@ class GuidanceResponse(BaseModel):
 
 # --- OpenAI Symptom Explanation ---
 class SymptomExplainRequest(BaseModel):
-    symptom_name: str = Field(..., min_length=2)
+    symptom_name: str = Field(..., min_length=2, max_length=200)
     language: Optional[str] = "English"
 
 class SymptomExplainResponse(BaseModel):
@@ -283,7 +283,7 @@ class SymptomExplainResponse(BaseModel):
 
 # --- Translation Quality Comparison ---
 class TranslationComparisonRequest(BaseModel):
-    text: str = Field(..., min_length=2)
+    text: str = Field(..., min_length=2, max_length=3000)
     target_language: str = Field(..., description="Hindi, Telugu, or English")
     source_language: Optional[str] = "English"
 

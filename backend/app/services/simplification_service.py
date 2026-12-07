@@ -293,7 +293,7 @@ class MedicalSimplifier:
                     return ai_res
             except Exception as e:
                 fallback_note = f"OpenAI API {type(e).__name__}"
-                logger.warning("OpenAI simplification failed (%s: %s). Falling back to clinical rules engine.", type(e).__name__, e)
+                logger.warning("OpenAI simplification unavailable (%s, status=%s). Falling back to clinical rules engine.", type(e).__name__, getattr(e, "status_code", None))
 
         # Step 1: Extract preserved elements (medications and dosages) so they remain intact
         dosage_regex = re.findall(r'\b(?:\d+(?:\.\d+)?\s*(?:mg|g|mcg|ml|iu|tablets?|capsules?|drops?|puffs?))\b', text, re.IGNORECASE)

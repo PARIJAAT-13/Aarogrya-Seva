@@ -508,3 +508,75 @@ def test_audit_security_cross_patient_document_ai_isolation():
             )
 
 
+def test_ai_cost_controls_input_limits_and_rate_limiter(monkeypatch):
+    from types import SimpleNamespace
+    from app.core.config import settings
+    from app.core.rate_limit import ai_rate_limiter
+    from app.services.openai_service import OpenAIService
+
+    ai_rate_limiter.reset()
+    with TestClient(app) as client:
+        ramesh_headers = _login(client, "ramesh.kumar@rural.in", "Patient@12345")
+
+        # Input length caps reject oversized payloads with 422 before hitting AI
+        assert (
+            client.post(
+                "/api/ai/translate",
+                headers=ramesh_headers,
+                json={"text": "a" * 5001, "target_language": "Hindi"},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/sevak/chat",
+                headers=ramesh_headers,
+                json={"message": "a" * 2001, "language": "English"},
+            ).status_code
+            == 422
+        )
+
+        # OpenAI Responses API calls include bounded max_output_tokens
+        captured_kwargs = {}
+
+        class _FakeResponses:
+            def create(self, **kwargs):
+                captured_kwargs.update(kwargs)
+                return SimpleNamespace(output_text='{"summary":"Ok"}')
+
+        monkeypatch.setattr(
+            OpenAIService,
+            "get_client",
+            classmethod(lambda cls, custom_key=None: SimpleNamespace(responses=_FakeResponses())),
+        )
+        out = OpenAIService._call_openai_responses_api("instr", "hello")
+        assert "Ok" in out
+        assert captured_kwargs.get("max_output_tokens") == settings.OPENAI_MAX_OUTPUT_TOKENS
+
+        # Per-user rate limit returns 429 cleanly when exceeded
+        monkeypatch.setattr(settings, "AI_RATE_LIMIT_PER_MINUTE", 2)
+        ai_rate_limiter.reset()
+        try:
+            r1 = client.post(
+                "/api/ai/guidance",
+                headers=ramesh_headers,
+                json={"clinical_context": "Mild headache", "language": "English"},
+            )
+            r2 = client.post(
+                "/api/ai/guidance",
+                headers=ramesh_headers,
+                json={"clinical_context": "Mild fever", "language": "English"},
+            )
+            r3 = client.post(
+                "/api/ai/guidance",
+                headers=ramesh_headers,
+                json={"clinical_context": "Cough", "language": "English"},
+            )
+            assert r1.status_code == 200
+            assert r2.status_code == 200
+            assert r3.status_code == 429
+        finally:
+            ai_rate_limiter.reset()
+
+
+

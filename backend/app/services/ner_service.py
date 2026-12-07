@@ -105,7 +105,7 @@ class MedicalNEREngine:
                     return ai_res
             except Exception as e:
                 fallback_note = f"OpenAI API {type(e).__name__}"
-                logger.warning("OpenAI NER extraction failed (%s: %s). Falling back to clinical ontology engine.", type(e).__name__, e)
+                logger.warning("OpenAI NER extraction unavailable (%s, status=%s). Falling back to clinical ontology engine.", type(e).__name__, getattr(e, "status_code", None))
 
         # 1. Extract Diseases & Conditions
         detected_diseases: List[str] = []

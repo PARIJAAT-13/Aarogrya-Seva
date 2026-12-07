@@ -1,7 +1,10 @@
+import logging
 import re
 from typing import Dict, Any, List
 from deep_translator import MyMemoryTranslator
 from app.services.ocr_service import detect_language_robust
+
+logger = logging.getLogger("aarogya_translation")
 
 CANONICAL_LANGUAGES = [
     "English",
@@ -384,8 +387,8 @@ class MedicalTranslator:
                             "engine": ai_res.get("engine", "OpenAI Responses API"),
                             "status": "Completed",
                         }
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("OpenAI translation fallback unavailable (%s, status=%s).", type(e).__name__, getattr(e, "status_code", None))
 
             if final_translated.strip() == text.strip():
                 engine_used = "AarogyaSeva Clinical Lexicon Fallback (Translation Unavailable)"

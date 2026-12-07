@@ -3,9 +3,9 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "REPLACE_WITH_YOUR_ANDROID_PACKAGE_ID",
+      "package_name": "in.aarogyaseva.app",
       "sha256_cert_fingerprints": [
-        "REPLACE_WITH_YOUR_SIGNING_KEY_SHA256_FINGERPRINT"
+        "E0:CC:3E:37:CA:31:0A:EB:C7:2E:24:AF:A3:51:1A:E3:62:11:CE:9E:93:27:56:CD:0D:89:77:34:F1:26:A9:48"
       ]
     }
   }

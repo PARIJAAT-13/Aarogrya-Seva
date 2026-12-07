@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+uploads/*
+!uploads/.gitkeep
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/

@@ -112,6 +112,17 @@ export const api = {
   revokeAllSessions: (keepCurrent = true) =>
     request<any>('/auth/sessions/revoke-all', { method: 'POST', body: JSON.stringify({ keep_current: keepCurrent }) }),
   getMe: () => request<any>('/auth/me'),
+  getAuthMethods: () => request<any>('/auth/methods'),
+  registerProfessional: (data: any) =>
+    request<any>('/auth/register/professional', { method: 'POST', body: JSON.stringify(data) }),
+  requestEmailOtp: (data: { email: string; purpose: 'verify_email' | 'login_email' | 'recover_email' | 'change_email'; is_resend?: boolean }) =>
+    request<any>('/auth/email-otp/request', { method: 'POST', body: JSON.stringify(data) }),
+  verifyEmailOtp: (data: { email: string; purpose: 'verify_email' | 'login_email'; otp_code: string }) =>
+    request<any>('/auth/email-otp/verify', { method: 'POST', body: JSON.stringify(data) }),
+  changeEmailVerified: (data: { new_email: string; otp_code: string }) =>
+    request<any>('/auth/email/change', { method: 'POST', body: JSON.stringify(data) }),
+  recoverAccountByEmail: (data: { email: string; otp_code: string; new_password: string }) =>
+    request<any>('/auth/recover/email-confirm', { method: 'POST', body: JSON.stringify(data) }),
   updateProfile: (data: any) => request<any>('/auth/profile', { method: 'PUT', body: JSON.stringify(data) }),
   changePassword: (data: any) => request<any>('/auth/change-password', { method: 'POST', body: JSON.stringify(data) }),
 

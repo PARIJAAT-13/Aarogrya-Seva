@@ -34,8 +34,17 @@ export const LoginPage: React.FC = () => {
   const appLang = normalizeAppLanguage(selectedLanguage);
 
   const [activeTab, setActiveTab] = useState<'login' | 'register_patient' | 'register_worker'>('login');
-  const [loginMethod, setLoginMethod] = useState<'email' | 'mobile_otp' | 'recover'>('email');
+  const [loginMethod, setLoginMethod] = useState<'email' | 'email_otp' | 'mobile_otp' | 'recover'>('email');
   const [patientRegMethod, setPatientRegMethod] = useState<'email' | 'mobile_otp'>('email');
+  const [authMethods, setAuthMethods] = useState<{
+    email_password: boolean;
+    email_otp_enabled: boolean;
+    sms_otp_enabled: boolean;
+    mfa_supported: boolean;
+    demo_shortcuts_enabled: boolean;
+  } | null>(null);
+  const [emailOtpCode, setEmailOtpCode] = useState('');
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
 
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -86,6 +95,10 @@ export const LoginPage: React.FC = () => {
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    api.getAuthMethods().then(setAuthMethods).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -413,7 +426,8 @@ export const LoginPage: React.FC = () => {
           </div>
         ) : (
           <>
-        {/* Quick Access Buttons */}
+        {/* Quick Access Buttons (development/testing only — hidden in production) */}
+        {authMethods?.demo_shortcuts_enabled && (
         <div className="p-4 bg-[#F8FAF4] rounded-2xl border border-[#C0C9BF] space-y-3">
           <div className="text-sm font-semibold text-[#18201B]">
             Quick Sign-In for Testing
@@ -457,6 +471,7 @@ export const LoginPage: React.FC = () => {
             </button>
           </div>
         </div>
+        )}
 
         {/* Form Tabs */}
         <div className="grid grid-cols-3 gap-1 bg-[#F8FAF4] p-1 rounded-xl border border-[#C0C9BF]">
@@ -525,7 +540,7 @@ export const LoginPage: React.FC = () => {
         {/* TAB 1: LOGIN FORM (Email + Mobile OTP + Recovery) */}
         {activeTab === 'login' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-1.5 bg-[#F8FAF4] p-1 rounded-xl border border-[#C0C9BF] text-sm">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-[#F8FAF4] p-1 rounded-xl border border-[#C0C9BF] text-sm">
               <button
                 type="button"
                 onClick={() => {
@@ -538,6 +553,19 @@ export const LoginPage: React.FC = () => {
                 }`}
               >
                 Email
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginMethod('email_otp');
+                  setErrorMsg('');
+                  setInfoMsg('');
+                }}
+                className={`min-h-11 px-2 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                  loginMethod === 'email_otp' ? 'bg-white border border-[#C0C9BF] text-[#004526]' : 'text-[#47524B]'
+                }`}
+              >
+                Email OTP
               </button>
               <button
                 type="button"
@@ -616,8 +644,88 @@ export const LoginPage: React.FC = () => {
               </form>
             )}
 
+            {loginMethod === 'email_otp' && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setErrorMsg('');
+                  setInfoMsg('');
+                  setIsLoading(true);
+                  try {
+                    if (!emailOtpSent) {
+                      const res = await api.requestEmailOtp({ email: loginEmail.trim(), purpose: 'login_email' });
+                      setEmailOtpSent(true);
+                      setResendCooldown(res.resend_cooldown_seconds || 60);
+                      setInfoMsg(res.message);
+                    } else {
+                      const res = await api.verifyEmailOtp({
+                        email: loginEmail.trim(),
+                        purpose: 'login_email',
+                        otp_code: emailOtpCode.trim(),
+                      });
+                      await completeAuthSession(res);
+                    }
+                  } catch (err: any) {
+                    setErrorMsg(err?.message || 'Email OTP sign-in failed.');
+                  } finally {
+                    setIsLoading(false);
+                  }
+                }}
+                className="space-y-4 text-base"
+              >
+                {authMethods && !authMethods.email_otp_enabled && (
+                  <div className="p-3.5 rounded-xl bg-[#FFEDE6] border border-[#FDAB84] text-sm text-[#542105]">
+                    Email OTP requires free SMTP configuration (`SMTP_PROVIDER=smtp`) on the backend. Password sign-in and Authenticator MFA are active.
+                  </div>
+                )}
+                <div>
+                  <label htmlFor="email-otp-addr" className="block font-semibold text-[#18201B] mb-1.5">
+                    Registered Email Address
+                  </label>
+                  <input
+                    id="email-otp-addr"
+                    type="email"
+                    required
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="name@example.com"
+                    className="w-full min-h-12 px-4 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+                  />
+                </div>
+                {emailOtpSent && (
+                  <div>
+                    <label htmlFor="email-otp-code" className="block font-semibold text-[#18201B] mb-1.5">
+                      6-Digit Email Code
+                    </label>
+                    <input
+                      id="email-otp-code"
+                      type="text"
+                      required
+                      maxLength={6}
+                      value={emailOtpCode}
+                      onChange={(e) => setEmailOtpCode(e.target.value)}
+                      placeholder="123456"
+                      className="w-full min-h-12 px-4 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl font-mono text-lg tracking-widest"
+                    />
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={isLoading || (authMethods ? !authMethods.email_otp_enabled : false)}
+                  className="w-full min-h-12 py-3 px-5 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {emailOtpSent ? 'Verify Code & Sign In' : 'Send 6-Digit Email Code'}
+                </button>
+              </form>
+            )}
+
             {loginMethod === 'mobile_otp' && (
               <form onSubmit={handleOtpLoginSubmit} className="space-y-4 text-base">
+                {authMethods && !authMethods.sms_otp_enabled && (
+                  <div className="p-3.5 rounded-xl bg-[#FFEDE6] border border-[#FDAB84] text-sm text-[#542105]">
+                    <strong>SMS OTP Unavailable ($0 Mode):</strong> No paid SMS gateway is configured on this deployment. Please sign in with <strong>Email &amp; Password</strong>, <strong>Email OTP</strong>, or <strong>Authenticator MFA</strong>.
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
                     <label htmlFor="otp-country" className="block font-semibold text-[#18201B] mb-1">

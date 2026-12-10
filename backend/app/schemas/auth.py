@@ -180,3 +180,40 @@ class SessionInfoResponse(BaseModel):
     created_at: datetime
     last_seen_at: datetime
     expires_at: datetime
+
+
+class EmailOtpRequest(BaseModel):
+    email: EmailStr
+    purpose: str = Field(default="login_email", pattern="^(verify_email|login_email|recover_email|change_email)$")
+    is_resend: bool = False
+
+
+class EmailOtpVerifyRequest(BaseModel):
+    email: EmailStr
+    purpose: str = Field(default="login_email", pattern="^(verify_email|login_email)$")
+    otp_code: str = Field(..., min_length=6, max_length=6)
+
+
+class EmailChangeRequest(BaseModel):
+    new_email: EmailStr
+    otp_code: str = Field(..., min_length=6, max_length=6)
+
+
+class EmailRecoveryConfirmRequest(BaseModel):
+    email: EmailStr
+    otp_code: str = Field(..., min_length=6, max_length=6)
+    new_password: str = Field(..., min_length=6)
+
+
+class ProfessionalRegisterRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=6)
+    full_name: str = Field(..., min_length=2, max_length=150)
+    phone_number: str = Field(..., min_length=7, max_length=20)
+    role_type: str = Field(default="doctor", pattern="^(doctor|healthcare_worker)$")
+    qualification: str = Field(..., min_length=2, max_length=150)
+    healthcare_facility: str = Field(..., min_length=2, max_length=200)
+    designation: str = Field(..., min_length=2, max_length=100)
+    license_number: Optional[str] = None
+    address: Optional[str] = None
+    preferred_language: Optional[str] = "English"

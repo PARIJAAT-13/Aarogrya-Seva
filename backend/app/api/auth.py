@@ -20,7 +20,7 @@ from app.core.security import (
 )
 from app.database.session import get_db
 from app.models.auth_security import MfaRecoveryCode, UserMfaConfig
-from app.models.enterprise import UserSession
+from app.models.enterprise import AuditEvent, UserSession
 from app.models.medical_record import PatientHistory
 from app.models.patient import PatientProfile
 from app.models.user import ADMIN_PORTAL_ROLES, User, UserRole
@@ -28,6 +28,10 @@ from app.models.worker import HealthcareWorkerProfile
 from app.schemas.auth import (
     ChangePasswordRequest,
     ChangePhoneRequest,
+    EmailChangeRequest,
+    EmailOtpRequest,
+    EmailOtpVerifyRequest,
+    EmailRecoveryConfirmRequest,
     LinkEmailRequest,
     LoginRequest,
     MfaConfirmRequest,
@@ -38,6 +42,7 @@ from app.schemas.auth import (
     OtpLoginRequest,
     OtpSendRequest,
     PatientRegisterRequest,
+    ProfessionalRegisterRequest,
     RecoveryConfirmRequest,
     RecoveryRequest,
     RefreshTokenRequest,
@@ -59,7 +64,13 @@ from app.services.mfa_service import (
     is_admin_mfa_enforced,
     verify_totp_code,
 )
-from app.services.otp_service import issue_otp_challenge, verify_otp_challenge
+from app.services.email_service import is_email_otp_configured
+from app.services.otp_service import (
+    issue_email_otp_challenge,
+    issue_otp_challenge,
+    verify_email_otp_challenge,
+    verify_otp_challenge,
+)
 from app.services.phone_service import normalize_e164
 from app.services.sms_service import ensure_sms_provider_ready
 
@@ -334,11 +345,112 @@ def register_healthcare_worker(payload: WorkerRegisterRequest, request: Request,
     return TokenResponse(access_token=access_tok, refresh_token=refresh_tok, user=get_user_summary(user, db))
 
 
+@router.get("/methods")
+def get_auth_methods():
+    sms_provider = (getattr(settings, "SMS_PROVIDER", "disabled") or "disabled").strip().lower()
+    return {
+        "email_password": True,
+        "email_otp_enabled": is_email_otp_configured(),
+        "sms_otp_enabled": sms_provider != "disabled",
+        "sms_provider": sms_provider,
+        "mfa_supported": True,
+        "demo_shortcuts_enabled": bool(getattr(settings, "ENABLE_DEMO_SHORTCUTS", False))
+        and (settings.ENVIRONMENT or "").strip().lower() != "production",
+    }
+
+
+@router.post("/register/professional", status_code=status.HTTP_201_CREATED)
+def register_professional_pending_approval(
+    payload: ProfessionalRegisterRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    clean_email = payload.email.lower().strip()
+    if db.query(User).filter(func.lower(User.email) == clean_email).first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="An account with this email address already exists.")
+
+    assigned_role = (
+        UserRole.HEALTHCARE_PROFESSIONAL.value
+        if payload.role_type == "doctor"
+        else UserRole.HEALTHCARE_WORKER.value
+    )
+    user = User(
+        email=clean_email,
+        hashed_password=hash_password(payload.password),
+        role=assigned_role,
+        is_active=True,
+        account_status="pending_approval",
+        phone_number=payload.phone_number.strip(),
+        phone_verified=False,
+        preferred_language=payload.preferred_language or "English",
+    )
+    db.add(user)
+    db.flush()
+    db.add(
+        HealthcareWorkerProfile(
+            user_id=user.id,
+            full_name=payload.full_name.strip(),
+            phone_number=payload.phone_number.strip(),
+            qualification=payload.qualification.strip(),
+            healthcare_facility=payload.healthcare_facility.strip(),
+            designation=payload.designation.strip(),
+            license_number=payload.license_number,
+            address=payload.address,
+            preferred_language=payload.preferred_language or "English",
+        )
+    )
+    db.commit()
+    client_ip = request.client.host if request.client else None
+    log_activity(db, user.id, "REGISTER_PROFESSIONAL_PENDING", "user", str(user.id), f"Pending approval: {assigned_role}", client_ip)
+    return {
+        "message": "Registration submitted. An administrator must review and approve your credentials before you can sign in.",
+        "account_status": "pending_approval",
+        "role": assigned_role,
+    }
+
+
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
     clean_email = payload.email.lower().strip()
     user = db.query(User).filter(func.lower(User.email) == clean_email).first()
     client_ip = request.client.host if request.client else None
+
+    if user:
+        window_start = datetime.now(timezone.utc) - timedelta(minutes=15)
+        last_ok = (
+            db.query(AuditEvent)
+            .filter(AuditEvent.actor_user_id == user.id, AuditEvent.action == "LOGIN", AuditEvent.created_at >= window_start)
+            .order_by(AuditEvent.id.desc())
+            .first()
+        )
+        since_dt = last_ok.created_at if last_ok else window_start
+        failed_recent = (
+            db.query(func.count(AuditEvent.id))
+            .filter(
+                AuditEvent.action == "LOGIN_FAILED",
+                AuditEvent.resource_id == str(user.id),
+                AuditEvent.created_at >= since_dt,
+            )
+            .scalar()
+            or 0
+        )
+        if failed_recent >= 5:
+            record_audit_event(
+                db,
+                actor_user_id=user.id,
+                action="LOGIN_LOCKOUT",
+                category="auth",
+                resource_type="user",
+                resource_id=str(user.id),
+                outcome="denied",
+                details="Account temporarily locked after 5 failed password attempts in 15 minutes",
+                ip_address=client_ip,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed login attempts. Please wait 15 minutes or recover your account.",
+            )
+
     if not user or not verify_password(payload.password, user.hashed_password):
         record_audit_event(
             db,
@@ -1165,3 +1277,104 @@ def change_password(
     db.commit()
     log_activity(db, current_user.id, "CHANGE_PASSWORD", "auth", str(current_user.id), "Password changed cleanly")
     return {"message": "Password updated successfully."}
+
+
+# =========================================================================
+# 7. Zero-Cost Email OTP Authentication & Recovery
+# =========================================================================
+@router.post("/email-otp/request")
+def request_email_otp(
+    payload: EmailOtpRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    clean_email = payload.email.lower().strip()
+    existing_user = db.query(User).filter(func.lower(User.email) == clean_email).first()
+    client_ip = request.client.host if request.client else None
+
+    # Enforce SMTP availability & rate limits; issue challenge cleanly
+    issue_email_otp_challenge(
+        db=db,
+        email=clean_email,
+        purpose=payload.purpose,
+        requester_ip=client_ip,
+        user_id=existing_user.id if existing_user else None,
+        is_resend=payload.is_resend,
+    )
+    return {
+        "message": "If this email is eligible, a 6-digit verification code has been sent.",
+        "expires_in_seconds": int(getattr(settings, "OTP_EXPIRY_SECONDS", 300)),
+        "resend_cooldown_seconds": int(getattr(settings, "OTP_RESEND_COOLDOWN_SECONDS", 60)),
+    }
+
+
+@router.post("/email-otp/verify")
+def verify_email_otp(
+    payload: EmailOtpVerifyRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    clean_email = payload.email.lower().strip()
+    client_ip = request.client.host if request.client else None
+    verify_email_otp_challenge(db, clean_email, payload.purpose, payload.otp_code, requester_ip=client_ip)
+
+    if payload.purpose == "verify_email":
+        return {"verified": True, "email": clean_email, "message": "Email address verified."}
+
+    user = db.query(User).filter(func.lower(User.email) == clean_email).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired verification code.")
+    if not user.is_active or (getattr(user, "account_status", "active") or "active") != "active":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account is pending approval or suspended.")
+
+    log_activity(db, user.id, "EMAIL_OTP_LOGIN", "auth", str(user.id), "Signed in via Email OTP", client_ip)
+    return _complete_login_or_mfa_challenge(db, user, request, auth_method="email_otp")
+
+
+@router.post("/email/change", response_model=UserSummary)
+def change_email_verified(
+    payload: EmailChangeRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    new_email = payload.new_email.lower().strip()
+    client_ip = request.client.host if request.client else None
+    verify_email_otp_challenge(db, new_email, "change_email", payload.otp_code, requester_ip=client_ip)
+
+    conflict = db.query(User).filter(func.lower(User.email) == new_email, User.id != current_user.id).first()
+    if conflict:
+        raise HTTPException(status_code=400, detail="This email address is already linked to another account.")
+
+    current_user.email = new_email
+    db.commit()
+    db.refresh(current_user)
+    log_activity(db, current_user.id, "CHANGE_EMAIL", "auth", str(current_user.id), "Updated verified email address", client_ip)
+    return get_user_summary(current_user, db)
+
+
+@router.post("/recover/email-confirm", response_model=TokenResponse)
+def recover_account_by_email(
+    payload: EmailRecoveryConfirmRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    clean_email = payload.email.lower().strip()
+    client_ip = request.client.host if request.client else None
+    verify_email_otp_challenge(db, clean_email, "recover_email", payload.otp_code, requester_ip=client_ip)
+
+    user = db.query(User).filter(func.lower(User.email) == clean_email).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+    if not user.is_active or (getattr(user, "account_status", "active") or "active") != "active":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account is pending approval or suspended.")
+
+    user.hashed_password = hash_password(payload.new_password)
+    user.token_version = (getattr(user, "token_version", 1) or 1) + 1
+    db.query(UserSession).filter(UserSession.user_id == user.id, UserSession.is_active.is_(True)).update(
+        {"is_active": False, "revoked_at": datetime.now(timezone.utc)},
+        synchronize_session=False,
+    )
+    db.commit()
+    log_activity(db, user.id, "ACCOUNT_RECOVERED_EMAIL", "auth", str(user.id), "Password reset via verified email OTP", client_ip)
+    return _complete_login_or_mfa_challenge(db, user, request, auth_method="email_recovery")

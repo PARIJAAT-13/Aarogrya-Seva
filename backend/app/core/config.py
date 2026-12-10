@@ -60,6 +60,15 @@ class Settings(BaseSettings):
     ENFORCE_ADMIN_MFA: bool = False
     REFRESH_TOKEN_EXPIRE_DAYS: int = 14
 
+    # Phase 3 (Zero-Cost): Email OTP via Free SMTP (e.g. Gmail App Password / Brevo Free)
+    SMTP_PROVIDER: str = "disabled"  # disabled | dev_mock | smtp
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    SMTP_USE_TLS: bool = True
+
     # CORS
     CORS_ORIGINS: List[str] = [
         "http://localhost:5173",

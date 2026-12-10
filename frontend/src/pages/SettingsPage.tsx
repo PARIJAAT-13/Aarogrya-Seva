@@ -1,150 +1,135 @@
 import React from 'react';
 import { useAuth, SUPPORTED_LANGUAGES } from '../context/AuthContext';
-import { Settings, Globe, Shield, Check, Database } from 'lucide-react';
+import { Settings, Globe, Shield, Check, Database, Eye } from 'lucide-react';
 
 export const SettingsPage: React.FC = () => {
-  const { user, selectedLanguage, setLanguage, demoLogin } = useAuth();
+  const { user, selectedLanguage, setLanguage, simpleMode, toggleSimpleMode, demoLogin, capabilities } = useAuth();
+  const showDemoSwitcher =
+    import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_SHORTCUTS === 'true';
 
   return (
     <div className="space-y-6 max-w-4xl">
-      {/* Header */}
-      <div className="bg-white p-6 rounded-3xl border border-[#E9DDF8] shadow-soft">
-        <h2 className="text-xl font-black text-[#171923] flex items-center gap-2.5">
-          <span className="p-2 rounded-xl bg-[#E9DDF8] text-[#352447]">
-            <Settings className="w-5 h-5 text-[#A879E8]" />
+      <div className="bg-white p-6 rounded-2xl border border-[#C0C9BF]">
+        <h2 className="text-xl font-heading font-bold text-[#18201B] flex items-center gap-2.5">
+          <span className="p-2 rounded-xl bg-[#EAF3E9] text-[#004526]">
+            <Settings className="w-5 h-5" />
           </span>
           Platform Settings & Language
         </h2>
-        <p className="text-xs text-[#858392] mt-1.5">
-          Configure regional language preferences, review connectivity, and access role evaluation shortcuts
+        <p className="text-sm text-[#47524B] mt-1.5">
+          Manage your preferred language, Simple Mode readability settings, and account connectivity.
         </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Language Selection Card */}
-        <div className="bg-white rounded-3xl border border-[#E9DDF8] shadow-soft p-6 space-y-4">
-          <div className="flex items-center gap-2 pb-3.5 border-b border-[#FAF9FC]">
-            <Globe className="w-4 h-4 text-[#A879E8]" />
-            <h3 className="text-sm font-extrabold text-[#352447]">Regional Language Support</h3>
+        <div className="bg-white rounded-2xl border border-[#C0C9BF] p-6 space-y-4">
+          <div className="flex items-center gap-2 pb-3 border-b border-[#E6ECE5]">
+            <Globe className="w-4 h-4 text-[#004526]" />
+            <h3 className="text-base font-bold text-[#18201B]">Regional Language Support</h3>
           </div>
-          <p className="text-xs text-[#858392] leading-relaxed">
-            Select your preferred regional language. Preferred language preferences are saved directly to your
-            profile and applied across healthcare records, consultations, and educational health guides.
+          <p className="text-sm text-[#47524B]">
+            Your selected language is saved to your profile and applied across AarogyaSeva.
           </p>
 
-          <div className="grid grid-cols-2 gap-2.5 pt-2">
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
             {SUPPORTED_LANGUAGES.map((lang) => {
               const isSelected = selectedLanguage === lang.code;
               return (
                 <button
                   key={lang.code}
+                  type="button"
                   onClick={() => setLanguage(lang.code)}
-                  className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between cursor-pointer ${
+                  className={`min-h-12 p-3 rounded-xl border text-left flex items-center justify-between cursor-pointer ${
                     isSelected
-                      ? 'bg-[#E9DDF8] border-[#A879E8] text-[#352447] font-bold shadow-soft'
-                      : 'bg-[#FAF9FC] border-[#E9DDF8] text-[#171923] hover:bg-white'
+                      ? 'bg-[#EAF3E9] border-[#004526] text-[#004526] font-bold'
+                      : 'bg-[#F8FAF4] border-[#C0C9BF] text-[#18201B] hover:bg-[#EAF3E9]/50'
                   }`}
                 >
                   <div>
-                    <div className="text-xs font-bold">{lang.native}</div>
-                    <div className="text-[10px] text-[#858392]">{lang.name}</div>
+                    <div className="text-sm font-bold">{lang.native}</div>
+                    <div className="text-xs text-[#47524B]">{lang.name}</div>
                   </div>
-                  {isSelected && <Check className="w-4 h-4 text-[#A879E8] shrink-0" />}
+                  {isSelected && <Check className="w-4 h-4 text-[#004526] shrink-0" />}
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Demo Role Switcher for Evaluators */}
-        <div className="bg-white rounded-3xl border border-[#E9DDF8] shadow-soft p-6 space-y-4">
-          <div className="flex items-center gap-2 pb-3.5 border-b border-[#FAF9FC]">
-            <Shield className="w-4 h-4 text-[#352447]" />
-            <h3 className="text-sm font-extrabold text-[#352447]">Quick Role Switcher (Evaluation)</h3>
+        <div className="bg-white rounded-2xl border border-[#C0C9BF] p-6 space-y-4">
+          <div className="flex items-center gap-2 pb-3 border-b border-[#E6ECE5]">
+            <Eye className="w-4 h-4 text-[#004526]" />
+            <h3 className="text-base font-bold text-[#18201B]">Accessibility & Readability</h3>
           </div>
-          <p className="text-xs text-[#858392] leading-relaxed">
-            Switch between the 3 official user roles instantly to test role-based access control and dashboards:
+          <p className="text-sm text-[#47524B]">
+            Turn on Simple Mode for larger text, extra spacing, and simpler navigation cues.
           </p>
+          <button
+            type="button"
+            onClick={toggleSimpleMode}
+            className={`w-full min-h-12 px-4 py-3 rounded-xl border text-left font-semibold flex items-center justify-between cursor-pointer ${
+              simpleMode
+                ? 'bg-[#004526] border-[#004526] text-white'
+                : 'bg-[#F8FAF4] border-[#C0C9BF] text-[#18201B]'
+            }`}
+          >
+            <span>Simple Mode</span>
+            <span>{simpleMode ? 'On' : 'Off'}</span>
+          </button>
 
-          <div className="space-y-2.5 pt-1">
-            <button
-              onClick={() => demoLogin('patient')}
-              className={`w-full flex items-center justify-between p-3.5 rounded-2xl border text-left text-xs transition-all cursor-pointer ${
-                user?.role === 'patient'
-                  ? 'bg-[#F8F3EA] border-[#E7D4AE] text-[#8A6729] font-bold shadow-2xs'
-                  : 'bg-[#FAF9FC] border-[#E9DDF8] text-[#171923] hover:bg-white'
-              }`}
-            >
-              <div>
-                <div className="font-bold text-[#171923]">Patient Account</div>
-                <div className="text-[11px] text-[#858392]">ramesh.kumar@rural.in (Rampur village)</div>
+          {showDemoSwitcher && (
+            <div className="pt-3 border-t border-[#E6ECE5] space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase text-[#47524B]">
+                <Shield className="w-3.5 h-3.5" />
+                <span>Development Role Switcher</span>
               </div>
-              <span className="text-[10px] bg-[#E7D4AE] text-[#8A6729] px-2.5 py-0.5 rounded-full font-bold">
-                Patient Role
-              </span>
-            </button>
-
-            <button
-              onClick={() => demoLogin('healthcare_worker')}
-              className={`w-full flex items-center justify-between p-3.5 rounded-2xl border text-left text-xs transition-all cursor-pointer ${
-                user?.role === 'healthcare_worker'
-                  ? 'bg-[#E9DDF8] border-[#A879E8] text-[#352447] font-bold shadow-2xs'
-                  : 'bg-[#FAF9FC] border-[#E9DDF8] text-[#171923] hover:bg-white'
-              }`}
-            >
-              <div>
-                <div className="font-bold text-[#171923]">Healthcare Worker Account</div>
-                <div className="text-[11px] text-[#858392]">dr.rajesh@phc.in (PHC Medical Officer)</div>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => demoLogin('patient')}
+                  className="min-h-10 px-2 py-1.5 rounded-lg border border-[#C0C9BF] text-xs font-semibold cursor-pointer hover:bg-[#EAF3E9]"
+                >
+                  Patient
+                </button>
+                <button
+                  type="button"
+                  onClick={() => demoLogin('healthcare_worker')}
+                  className="min-h-10 px-2 py-1.5 rounded-lg border border-[#C0C9BF] text-xs font-semibold cursor-pointer hover:bg-[#EAF3E9]"
+                >
+                  ASHA / Staff
+                </button>
+                <button
+                  type="button"
+                  onClick={() => demoLogin('admin')}
+                  className="min-h-10 px-2 py-1.5 rounded-lg border border-[#C0C9BF] text-xs font-semibold cursor-pointer hover:bg-[#EAF3E9]"
+                >
+                  Admin
+                </button>
               </div>
-              <span className="text-[10px] bg-[#A879E8] text-white px-2.5 py-0.5 rounded-full font-bold">
-                Doctor / Staff
-              </span>
-            </button>
-
-            <button
-              onClick={() => demoLogin('admin')}
-              className={`w-full flex items-center justify-between p-3.5 rounded-2xl border text-left text-xs transition-all cursor-pointer ${
-                user?.role === 'admin'
-                  ? 'bg-[#352447] border-[#241731] text-white font-bold shadow-2xs'
-                  : 'bg-[#FAF9FC] border-[#E9DDF8] text-[#171923] hover:bg-white'
-              }`}
-            >
-              <div>
-                <div className={`font-bold ${user?.role === 'admin' ? 'text-white' : 'text-[#171923]'}`}>
-                  Administrator Account
-                </div>
-                <div className={`text-[11px] ${user?.role === 'admin' ? 'text-white/80' : 'text-[#858392]'}`}>
-                  admin@ruralhealth.org (Central Director)
-                </div>
-              </div>
-              <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold ${
-                user?.role === 'admin' ? 'bg-[#E7D4AE] text-[#352447]' : 'bg-[#352447] text-white'
-              }`}>
-                Admin Role
-              </span>
-            </button>
-          </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* System Information Card */}
-      <div className="bg-white rounded-3xl border border-[#E9DDF8] shadow-soft p-6 space-y-3">
-        <h3 className="text-sm font-extrabold text-[#352447] flex items-center gap-2 pb-3.5 border-b border-[#FAF9FC]">
-          <Database className="w-4 h-4 text-[#A879E8]" />
-          Technical Architecture Status
+      <div className="bg-white rounded-2xl border border-[#C0C9BF] p-6 space-y-3">
+        <h3 className="text-base font-bold text-[#18201B] flex items-center gap-2 pb-3 border-b border-[#E6ECE5]">
+          <Database className="w-4 h-4 text-[#004526]" />
+          <span>System Connection Summary</span>
         </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-          <div className="p-4 bg-[#FAF9FC] rounded-2xl border border-[#E9DDF8]">
-            <span className="text-[#858392] block text-[10px] uppercase font-bold">Database Engine</span>
-            <span className="font-bold text-[#171923]">PostgreSQL / SQLAlchemy 2.0</span>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+          <div className="p-4 bg-[#F8FAF4] rounded-xl border border-[#C0C9BF]">
+            <span className="text-[#47524B] block text-xs uppercase font-bold">Active Role</span>
+            <span className="font-bold text-[#18201B]">{user?.role}</span>
           </div>
-          <div className="p-4 bg-[#FAF9FC] rounded-2xl border border-[#E9DDF8]">
-            <span className="text-[#858392] block text-[10px] uppercase font-bold">Backend Framework</span>
-            <span className="font-bold text-[#171923]">FastAPI REST + JWT Auth</span>
+          <div className="p-4 bg-[#F8FAF4] rounded-xl border border-[#C0C9BF]">
+            <span className="text-[#47524B] block text-xs uppercase font-bold">Document Storage</span>
+            <span className="font-bold text-[#18201B]">
+              {(capabilities?.storage_backend || 'local').toUpperCase()}
+            </span>
           </div>
-          <div className="p-4 bg-[#FAF9FC] rounded-2xl border border-[#E9DDF8]">
-            <span className="text-[#858392] block text-[10px] uppercase font-bold">Frontend Client</span>
-            <span className="font-bold text-[#171923]">React + TypeScript + Vite</span>
+          <div className="p-4 bg-[#F8FAF4] rounded-xl border border-[#C0C9BF]">
+            <span className="text-[#47524B] block text-xs uppercase font-bold">Application</span>
+            <span className="font-bold text-[#18201B]">React + TypeScript + FastAPI</span>
           </div>
         </div>
       </div>

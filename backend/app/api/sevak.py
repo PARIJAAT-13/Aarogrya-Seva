@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.dependencies import get_current_user
 from app.core.rate_limit import enforce_ai_rate_limit
 from app.database.session import get_db
+from app.models.enterprise import FeatureFlag
 from app.models.milestone3 import FamilyMember, SevakConversation, SevakMessage
 from app.models.user import User
 from app.schemas.milestone3 import (
@@ -157,11 +158,23 @@ def chat_with_sevak(
     db.commit()
     db.refresh(user_msg)
 
-    reply_dict = OpenAIService.sevak_assist(
-        message=payload.message.strip(),
-        language=payload.language,
-        history=history,
-    )
+    sevak_flag = db.query(FeatureFlag).filter(FeatureFlag.key == "live_ai_sevak").first()
+    if sevak_flag and not sevak_flag.enabled:
+        reply_dict = {
+            "summary": "Live AI Sevak is currently turned off by platform administrators. Please browse Symptom Explorer or verified clinic resources.",
+            "what_to_do": ["Use Symptom Explorer or Health Information for verified health guidance."],
+            "urgent_signs": ["Call 108 or visit your nearest PHC immediately for chest pain, trouble breathing, or severe bleeding."],
+            "next_step": "Check back later or contact an ASHA worker / clinic doctor.",
+            "safety_note": "Informational guidance only; does not replace a doctor.",
+            "urgent_flag": False,
+            "ai_engine": "Feature Flag Disabled",
+        }
+    else:
+        reply_dict = OpenAIService.sevak_assist(
+            message=payload.message.strip(),
+            language=payload.language,
+            history=history,
+        )
 
     assistant_msg = SevakMessage(
         conversation_id=conv.id,

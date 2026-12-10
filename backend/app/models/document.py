@@ -17,6 +17,11 @@ class MedicalDocument(Base):
     file_path = Column(String(500), nullable=False)
     file_size = Column(BigInteger, nullable=False) # bytes
     mime_type = Column(String(100), nullable=False) # application/pdf, image/jpeg, image/png
+    storage_backend = Column(String(30), default="local", nullable=False) # local | s3
+    storage_key = Column(String(500), nullable=True)
+    checksum_sha256 = Column(String(64), nullable=True)
+    retention_until = Column(DateTime(timezone=True), nullable=True)
+    deleted_at = Column(DateTime(timezone=True), nullable=True, index=True)
     status = Column(String(50), default="Verified", nullable=False) # Verified, Pending Review, Archived
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

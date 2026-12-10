@@ -1,12 +1,14 @@
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from app.database.session import get_db
 from app.core.dependencies import get_current_user, require_worker_or_admin
+from app.core.rbac import verify_staff_patient_access
 from app.core.security import hash_password
-from app.models.user import User, UserRole
+from app.models.user import ADMIN_PORTAL_ROLES, User, UserRole
 from app.models.patient import PatientProfile
+from app.models.milestone3 import WorkerPatientAssignment
 from app.models.medical_record import PatientHistory
 from app.schemas.patient import PatientResponse, PatientCreate, PatientUpdate, PatientListResponse
 from app.schemas.medical_record import PatientHistoryResponse, PatientHistoryCreate
@@ -47,6 +49,19 @@ def list_patients(
     db: Session = Depends(get_db),
 ):
     query = db.query(PatientProfile)
+
+    if current_user.role not in ADMIN_PORTAL_ROLES:
+        assigned_ids = [
+            row.patient_id
+            for row in db.query(WorkerPatientAssignment.patient_id)
+            .filter(
+                WorkerPatientAssignment.worker_user_id == current_user.id,
+                WorkerPatientAssignment.is_active.is_(True),
+                WorkerPatientAssignment.consent_status == "granted",
+            )
+            .all()
+        ]
+        query = query.filter(PatientProfile.id.in_(assigned_ids or [-1]))
 
     if search:
         search_fmt = f"%{search.strip()}%"
@@ -138,10 +153,12 @@ def get_patient(
     if not patient:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient profile not found.")
 
-    # Authorization: Patient can only access own profile, staff can access all
+    # Authorization: Patient owns self; staff require granted consent assignment; admin roles governed by RBAC
     if current_user.role == UserRole.PATIENT.value:
         if not current_user.patient_profile or current_user.patient_profile.id != patient.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to this patient profile.")
+    elif current_user.role not in ADMIN_PORTAL_ROLES:
+        verify_staff_patient_access(db, current_user, patient.id)
 
     return map_patient_response(patient)
 
@@ -159,6 +176,8 @@ def update_patient(
     if current_user.role == UserRole.PATIENT.value:
         if not current_user.patient_profile or current_user.patient_profile.id != patient.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    elif current_user.role not in ADMIN_PORTAL_ROLES:
+        verify_staff_patient_access(db, current_user, patient.id)
 
     for field, val in payload.dict(exclude_unset=True).items():
         if val is not None:
@@ -182,6 +201,8 @@ def get_patient_history(
     if current_user.role == UserRole.PATIENT.value:
         if not current_user.patient_profile or current_user.patient_profile.id != patient.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    elif current_user.role not in ADMIN_PORTAL_ROLES:
+        verify_staff_patient_access(db, current_user, patient.id)
 
     history_items = db.query(PatientHistory).filter(
         PatientHistory.patient_id == patient_id

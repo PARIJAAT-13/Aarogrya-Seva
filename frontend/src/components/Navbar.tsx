@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth, SUPPORTED_LANGUAGES } from '../context/AuthContext';
 import {
   HeartPulse,
@@ -9,6 +10,8 @@ import {
   Globe,
   Check,
   ChevronDown,
+  ShieldCheck,
+  Stethoscope,
 } from 'lucide-react';
 import { normalizeAppLanguage, UI_COPY } from '../utils/uiText';
 import { getNavSectionGroup } from './MobileBottomNav';
@@ -19,7 +22,14 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
-  const { selectedLanguage, setLanguage } = useAuth();
+  const navigate = useNavigate();
+  const {
+    selectedLanguage,
+    setLanguage,
+    canAccessAdminPortal,
+    canAccessProfessionalPortal,
+    canAccessWorkerPortal,
+  } = useAuth();
   const lang = normalizeAppLanguage(selectedLanguage);
   const navCopy = UI_COPY[lang].nav;
   const activeGroup = getNavSectionGroup(activeTab);
@@ -95,8 +105,40 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
           })}
         </nav>
 
-        {/* Right: Accessible 8-Language Native-Script Selector (Mobile + Desktop) */}
-        <div className="relative shrink-0" ref={menuRef}>
+        {/* Right: Optional Portal Switcher (Authorized Roles Only) + 8-Language Selector */}
+        <div className="flex items-center gap-2 shrink-0">
+          {canAccessAdminPortal && (
+            <button
+              type="button"
+              onClick={() => navigate('/admin')}
+              className="hidden md:inline-flex min-h-10 items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1B5E3A] hover:bg-[#237449] text-white text-xs font-bold border border-[#3F8E62] cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Admin Portal</span>
+            </button>
+          )}
+          {!canAccessAdminPortal && canAccessProfessionalPortal && (
+            <button
+              type="button"
+              onClick={() => navigate('/professional')}
+              className="hidden md:inline-flex min-h-10 items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1B5E3A] hover:bg-[#237449] text-white text-xs font-bold border border-[#3F8E62] cursor-pointer"
+            >
+              <Stethoscope className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Doctor Portal</span>
+            </button>
+          )}
+          {!canAccessAdminPortal && !canAccessProfessionalPortal && canAccessWorkerPortal && (
+            <button
+              type="button"
+              onClick={() => navigate('/worker')}
+              className="hidden md:inline-flex min-h-10 items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1B5E3A] hover:bg-[#237449] text-white text-xs font-bold border border-[#3F8E62] cursor-pointer"
+            >
+              <HeartHandshake className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>ASHA Portal</span>
+            </button>
+          )}
+
+          <div className="relative shrink-0" ref={menuRef}>
           <button
             type="button"
             onClick={() => setLangMenuOpen((v) => !v)}
@@ -149,6 +191,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab }) => {
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
     </header>

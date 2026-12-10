@@ -16,6 +16,9 @@ class DocumentResponse(BaseModel):
     original_filename: str
     file_size: int
     mime_type: str
+    storage_backend: str = "local"
+    checksum_sha256: Optional[str] = None
+    retention_until: Optional[datetime] = None
     status: str
     created_at: datetime
     updated_at: datetime

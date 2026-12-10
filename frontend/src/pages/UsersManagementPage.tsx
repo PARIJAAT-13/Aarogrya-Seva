@@ -5,7 +5,6 @@ import {
   ShieldCheck,
   CheckCircle2,
   XCircle,
-  Activity,
   Loader2,
 } from 'lucide-react';
 
@@ -14,6 +13,8 @@ export const UsersManagementPage: React.FC = () => {
   const [logs, setLogs] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [toggleLoading, setToggleLoading] = useState<number | null>(null);
+  const [mfaResetLoading, setMfaResetLoading] = useState<number | null>(null);
+  const [statusMessage, setStatusMessage] = useState('');
 
   const fetchData = async () => {
     setIsLoading(true);
@@ -37,6 +38,7 @@ export const UsersManagementPage: React.FC = () => {
 
   const handleToggleActive = async (userId: number) => {
     setToggleLoading(userId);
+    setStatusMessage('');
     try {
       await api.toggleUserActive(userId);
       await fetchData();
@@ -47,120 +49,132 @@ export const UsersManagementPage: React.FC = () => {
     }
   };
 
+  const handleResetMfa = async (userId: number, email: string) => {
+    const reason = window.prompt(`Enter mandatory audit reason to reset TOTP MFA for ${email}:`);
+    if (!reason || reason.trim().length < 5) {
+      return;
+    }
+    setMfaResetLoading(userId);
+    setStatusMessage('');
+    try {
+      const res = await api.resetAdminMfa({ user_id: userId, reason: reason.trim() });
+      setStatusMessage(res.message || `MFA reset for ${email}.`);
+      await fetchData();
+    } catch (err: any) {
+      alert(err.message || 'Failed to reset user MFA.');
+    } finally {
+      setMfaResetLoading(null);
+    }
+  };
+
   const getRoleBadge = (role: string) => {
-    if (role === 'admin') {
+    if (role === 'admin' || role.includes('admin') || role === 'security_auditor') {
       return (
-        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#352447] text-white border border-[#241731]">
-          Admin
+        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-[#004526] text-white">
+          {role}
         </span>
       );
     }
-    if (role === 'healthcare_worker') {
+    if (role === 'healthcare_worker' || role === 'healthcare_professional' || role === 'clinical_reviewer') {
       return (
-        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#E9DDF8] text-[#352447] border border-[#D5BEF4]">
-          Healthcare Worker
+        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-[#EAF3E9] text-[#09522F] border border-[#C0C9BF]">
+          {role}
         </span>
       );
     }
     return (
-      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#F8F3EA] text-[#8A6729] border border-[#E7D4AE]">
-        Patient
+      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-[#FFEDE6] text-[#542105] border border-[#FDAB84]">
+        {role}
       </span>
     );
   };
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white p-6 rounded-3xl border border-[#E9DDF8] shadow-soft">
-        <div className="flex items-center gap-2">
-          <h2 className="text-xl font-black text-[#171923] flex items-center gap-2.5">
-            <span className="p-2 rounded-xl bg-[#E9DDF8] text-[#352447]">
-              <ShieldCheck className="w-5 h-5 text-[#A879E8]" />
-            </span>
-            User Account Directory & Audit Logs
+      <div className="bg-white p-6 rounded-2xl border border-[#C0C9BF]">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <span className="p-2 rounded-xl bg-[#EAF3E9] text-[#004526]">
+            <ShieldCheck className="w-5 h-5" />
+          </span>
+          <h2 className="text-xl font-heading font-bold text-[#18201B]">
+            User Account Directory & Recent Activity
           </h2>
-          <span className="text-[10px] font-bold text-[#352447] bg-[#E9DDF8] px-2.5 py-0.5 rounded-full border border-[#D5BEF4]">
+          <span className="text-xs font-bold text-[#09522F] bg-[#EAF3E9] px-2.5 py-0.5 rounded-full border border-[#C0C9BF]">
             {users.length} Enrolled Users
           </span>
         </div>
-        <p className="text-xs text-[#858392] mt-1.5">
-          Administrative control over system accounts, status activation, and security audit trail
+        <p className="text-sm text-[#47524B] mt-1.5">
+          Administrative control over system accounts, active status, MFA reset, and recorded activity.
         </p>
+        {statusMessage && (
+          <div className="mt-3 p-3 rounded-xl bg-[#EAF3E9] border border-[#C0C9BF] text-sm font-semibold text-[#09522F]">
+            {statusMessage}
+          </div>
+        )}
       </div>
 
       {isLoading ? (
-        <div className="flex flex-col items-center justify-center p-14 bg-white rounded-3xl border border-[#E9DDF8] shadow-soft">
-          <Loader2 className="w-8 h-8 animate-spin text-[#A879E8] mb-2" />
-          <span className="text-xs font-bold text-[#352447]">Loading user accounts and audit logs...</span>
+        <div className="flex flex-col items-center justify-center p-14 bg-white rounded-2xl border border-[#C0C9BF]">
+          <Loader2 className="w-8 h-8 animate-spin text-[#004526] mb-2" />
+          <span className="text-sm font-medium text-[#47524B]">Loading user accounts...</span>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Users Table */}
-          <div className="lg:col-span-2 bg-white rounded-3xl border border-[#E9DDF8] shadow-soft overflow-hidden">
-            <div className="p-5 border-b border-[#E9DDF8] flex items-center justify-between bg-[#FAF9FC]/60">
-              <span className="text-xs font-bold text-[#352447] uppercase tracking-wider">
+          <div className="lg:col-span-2 bg-white rounded-2xl border border-[#C0C9BF] overflow-hidden">
+            <div className="p-4 border-b border-[#E6ECE5] bg-[#F8FAF4]">
+              <span className="text-xs font-bold text-[#47524B] uppercase tracking-wider">
                 System Accounts ({users.length})
               </span>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-[#171923]">
-                <thead className="bg-[#FAF9FC] border-b border-[#E9DDF8] text-[11px] font-bold text-[#352447] uppercase tracking-wider">
+              <table className="w-full text-left text-sm text-[#18201B]">
+                <thead className="bg-[#F8FAF4] border-b border-[#E6ECE5] text-xs font-bold text-[#47524B] uppercase">
                   <tr>
-                    <th className="px-5 py-3.5">User</th>
-                    <th className="px-5 py-3.5">Role</th>
-                    <th className="px-5 py-3.5">Location / Facility</th>
-                    <th className="px-5 py-3.5">Status</th>
-                    <th className="px-5 py-3.5 text-right">Actions</th>
+                    <th className="px-4 py-3">User</th>
+                    <th className="px-4 py-3">Role</th>
+                    <th className="px-4 py-3">Location / Facility</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#FAF9FC]">
+                <tbody className="divide-y divide-[#E6ECE5]">
                   {users.map((u) => (
-                    <tr key={u.id} className="hover:bg-[#FAF9FC]/90 transition-colors">
-                      <td className="px-5 py-3.5">
-                        <div className="font-bold text-[#171923]">{u.full_name || 'Account'}</div>
-                        <div className="text-[11px] text-[#858392] font-mono">{u.email}</div>
+                    <tr key={u.id} className="hover:bg-[#F8FAF4]">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold">{u.full_name || '—'}</div>
+                        <div className="text-xs text-[#47524B]">{u.email}</div>
                       </td>
-                      <td className="px-5 py-3.5">{getRoleBadge(u.role)}</td>
-                      <td className="px-5 py-3.5 text-[#858392] truncate max-w-xs">
-                        {u.facility_or_village || '—'}
+                      <td className="px-4 py-3">{getRoleBadge(u.role)}</td>
+                      <td className="px-4 py-3 text-xs text-[#47524B]">{u.facility_or_village || '—'}</td>
+                      <td className="px-4 py-3">
+                        {u.is_active ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#09522F]">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Active
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#BA1A1A]">
+                            <XCircle className="w-3.5 h-3.5" /> Inactive
+                          </span>
+                        )}
                       </td>
-                      <td className="px-5 py-3.5">
-                        <span
-                          className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${
-                            u.is_active ? 'text-[#352447]' : 'text-red-600'
-                          }`}
+                      <td className="px-4 py-3 text-right space-x-2">
+                        <button
+                          type="button"
+                          disabled={toggleLoading === u.id}
+                          onClick={() => handleToggleActive(u.id)}
+                          className="min-h-9 px-3 py-1 rounded-lg border border-[#C0C9BF] bg-white hover:bg-[#EAF3E9] text-xs font-semibold text-[#004526] cursor-pointer disabled:opacity-50"
                         >
-                          {u.is_active ? (
-                            <>
-                              <CheckCircle2 className="w-3.5 h-3.5 text-[#A879E8]" /> Active
-                            </>
-                          ) : (
-                            <>
-                              <XCircle className="w-3.5 h-3.5" /> Deactivated
-                            </>
-                          )}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        {u.role !== 'admin' && (
+                          {toggleLoading === u.id ? '...' : u.is_active ? 'Deactivate' : 'Activate'}
+                        </button>
+                        {(u.role === 'admin' || u.role.includes('admin') || u.role === 'security_auditor') && (
                           <button
-                            onClick={() => handleToggleActive(u.id)}
-                            disabled={toggleLoading === u.id}
-                            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
-                              u.is_active
-                                ? 'bg-[#F8F3EA] text-[#8A6729] hover:bg-[#F2E7D5] border-[#E7D4AE]'
-                                : 'bg-[#E9DDF8] text-[#352447] hover:bg-[#DDD0EE] border-[#D5BEF4]'
-                            }`}
+                            type="button"
+                            disabled={mfaResetLoading === u.id}
+                            onClick={() => handleResetMfa(u.id, u.email)}
+                            className="min-h-9 px-3 py-1 rounded-lg border border-[#FDAB84] bg-[#FFEDE6] hover:bg-[#FFE0D4] text-xs font-semibold text-[#703719] cursor-pointer disabled:opacity-50"
                           >
-                            {toggleLoading === u.id ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : u.is_active ? (
-                              'Deactivate'
-                            ) : (
-                              'Activate'
-                            )}
+                            {mfaResetLoading === u.id ? '...' : 'Reset MFA'}
                           </button>
                         )}
                       </td>
@@ -171,27 +185,17 @@ export const UsersManagementPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Activity Logs Feed */}
-          <div className="bg-white rounded-3xl border border-[#E9DDF8] shadow-soft p-5 flex flex-col">
-            <div className="flex items-center justify-between pb-3.5 border-b border-[#FAF9FC]">
-              <span className="text-xs font-bold text-[#352447] uppercase tracking-wider flex items-center gap-1.5">
-                <Activity className="w-4 h-4 text-[#A879E8]" />
-                Live Audit Logs
+          <div className="bg-white rounded-2xl border border-[#C0C9BF] overflow-hidden">
+            <div className="p-4 border-b border-[#E6ECE5] bg-[#F8FAF4]">
+              <span className="text-xs font-bold text-[#47524B] uppercase tracking-wider">
+                Recent Activity ({logs.length})
               </span>
-              <span className="text-[10px] text-[#858392] font-semibold bg-[#FAF9FC] px-2 py-0.5 rounded-full border border-[#E9DDF8]">Past 30 Events</span>
             </div>
-
-            <div className="flex-1 overflow-y-auto max-h-[520px] divide-y divide-[#FAF9FC] mt-2">
-              {logs.map((log) => (
-                <div key={log.id} className="py-3 text-xs hover:bg-[#FAF9FC] rounded-xl px-1.5 transition-colors">
-                  <div className="font-bold text-[#171923]">
-                    <span className="text-[#352447]">{log.user_name || 'System'}</span>:{' '}
-                    <span className="font-normal text-[#858392]">{log.details}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] text-[#858392] mt-1">
-                    <span className="capitalize font-semibold text-[#A879E8]">{log.action.replace(/_/g, ' ').toLowerCase()}</span>
-                    <span className="font-mono">{new Date(log.timestamp).toLocaleString()}</span>
-                  </div>
+            <div className="divide-y divide-[#E6ECE5] max-h-[480px] overflow-y-auto p-3 space-y-2">
+              {logs.map((l, idx) => (
+                <div key={l.id || idx} className="pt-2 first:pt-0 text-xs">
+                  <div className="font-semibold text-[#18201B]">{l.action}</div>
+                  <div className="text-[#47524B]">{l.details}</div>
                 </div>
               ))}
             </div>

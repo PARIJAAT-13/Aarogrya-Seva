@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Volume2, Square, WifiOff, RefreshCw, Users, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Volume2, Square, WifiOff, RefreshCw, Users, CheckCircle2, AlertTriangle, Trash2, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { isSpeechSynthesisSupported, speakText, stopSpeaking } from '../utils/notifications';
 import { normalizeAppLanguage, UI_COPY } from '../utils/uiText';
@@ -17,6 +17,8 @@ interface SpeakButtonProps {
   language?: string;
   label?: string;
   compact?: boolean;
+  voice?: string;
+  speed?: number;
 }
 
 export const SpeakButton: React.FC<SpeakButtonProps> = ({
@@ -24,36 +26,119 @@ export const SpeakButton: React.FC<SpeakButtonProps> = ({
   language,
   label,
   compact = false,
+  voice,
+  speed = 1.0,
 }) => {
-  const { selectedLanguage } = useAuth();
+  const { selectedLanguage, token, isOnline } = useAuth();
   const appLang = normalizeAppLanguage(selectedLanguage);
   const commonCopy = UI_COPY[appLang].common;
   const resolvedLabel = label || commonCopy.listen;
   const [speaking, setSpeaking] = useState(false);
+  const [loadingNeural, setLoadingNeural] = useState(false);
+  const [audioSource, setAudioSource] = useState<'server' | 'device' | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
 
-  if (!isSpeechSynthesisSupported() || !text.trim()) {
+  const cleanupAudio = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+      audioRef.current = null;
+    }
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cleanupAudio();
+      stopSpeaking();
+    };
+  }, [cleanupAudio]);
+
+  const browserSupported = isSpeechSynthesisSupported();
+  if (!text.trim() || (!browserSupported && !(token && isOnline))) {
     return null;
   }
 
-  const handleToggle = () => {
-    setErrMsg(null);
-    if (speaking) {
-      stopSpeaking();
+  const playBrowserFallback = () => {
+    if (!browserSupported) {
       setSpeaking(false);
+      setAudioSource(null);
+      setErrMsg('Voice playback unavailable on this device.');
       return;
     }
+    setAudioSource('device');
     setSpeaking(true);
     const ok = speakText(
       text,
       language || selectedLanguage,
-      () => setSpeaking(false),
+      () => {
+        setSpeaking(false);
+        setAudioSource(null);
+      },
       (msg) => {
         setSpeaking(false);
+        setAudioSource(null);
         setErrMsg(msg);
       }
     );
-    if (!ok) setSpeaking(false);
+    if (!ok) {
+      setSpeaking(false);
+      setAudioSource(null);
+    }
+  };
+
+  const handleToggle = async () => {
+    setErrMsg(null);
+    if (speaking || loadingNeural) {
+      cleanupAudio();
+      stopSpeaking();
+      setSpeaking(false);
+      setLoadingNeural(false);
+      setAudioSource(null);
+      return;
+    }
+
+    // Try server TTS first when authenticated & online; cleanly fall back to device Web Speech API
+    if (token && isOnline && text.trim().length <= 1500) {
+      setLoadingNeural(true);
+      try {
+        const blob = await api.voiceTtsBlob({
+          text: text.trim().slice(0, 1450),
+          language: language || selectedLanguage,
+          voice,
+          speed,
+        });
+        const url = URL.createObjectURL(blob);
+        objectUrlRef.current = url;
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        audio.onended = () => {
+          setSpeaking(false);
+          setAudioSource(null);
+          cleanupAudio();
+        };
+        audio.onerror = () => {
+          cleanupAudio();
+          playBrowserFallback();
+        };
+        setLoadingNeural(false);
+        setAudioSource('server');
+        setSpeaking(true);
+        await audio.play();
+        return;
+      } catch {
+        setLoadingNeural(false);
+        cleanupAudio();
+        // Fall through honestly to device browser TTS
+      }
+    }
+
+    playBrowserFallback();
   };
 
   return (
@@ -68,10 +153,17 @@ export const SpeakButton: React.FC<SpeakButtonProps> = ({
         } ${compact ? 'min-h-12 px-3 py-2 text-sm' : 'min-h-12 px-4 py-2.5 text-base'}`}
         aria-label={speaking ? commonCopy.stopAudio : resolvedLabel}
       >
-        {speaking ? (
+        {loadingNeural ? (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+            <span>Preparing voice...</span>
+          </>
+        ) : speaking ? (
           <>
             <Square className="w-4 h-4 fill-current shrink-0" aria-hidden="true" />
-            <span>{commonCopy.stopAudio}</span>
+            <span>
+              {commonCopy.stopAudio} ({audioSource === 'server' ? 'OpenAI Voice' : 'Device Fallback'})
+            </span>
           </>
         ) : (
           <>
@@ -80,6 +172,9 @@ export const SpeakButton: React.FC<SpeakButtonProps> = ({
           </>
         )}
       </button>
+      {speaking && audioSource === 'device' && (
+        <span className="text-[11px] text-[#703719]">Using device browser voice fallback</span>
+      )}
       {errMsg && <span className="text-xs text-[#703719]">{errMsg}</span>}
     </div>
   );

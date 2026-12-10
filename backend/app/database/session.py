@@ -1,7 +1,7 @@
 import logging
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
-from app.core.config import settings
+from app.core.config import settings, DEFAULT_SQLITE_URL
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -21,11 +21,10 @@ def get_engine():
         return engine
     except Exception as e:
         logger.warning(
-            f"Could not connect using DATABASE_URL='{db_url}': {e}. "
-            "Falling back to local SQLite database 'rural_health.db' for seamless local execution."
+            f"Could not connect using configured DATABASE_URL: {type(e).__name__}. "
+            "Falling back to local SQLite database for execution."
         )
-        fallback_url = settings.DATABASE_URL
-        return create_engine(fallback_url, connect_args={"check_same_thread": False}, pool_pre_ping=True)
+        return create_engine(DEFAULT_SQLITE_URL, connect_args={"check_same_thread": False}, pool_pre_ping=True)
 
 engine = get_engine()
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

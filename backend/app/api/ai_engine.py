@@ -1,6 +1,7 @@
 import os
 import json
 import logging
+import tempfile
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, Query
 from sqlalchemy.orm import Session
@@ -9,7 +10,9 @@ from sqlalchemy import func, or_
 from app.database.session import get_db
 from app.core.dependencies import get_current_user, get_current_active_user, get_admin_user
 from app.core.rate_limit import enforce_ai_rate_limit
-from app.models.user import User, UserRole
+from app.core.rbac import verify_staff_patient_access
+from app.models.user import ADMIN_PORTAL_ROLES, User, UserRole
+from app.services.file_service import read_stored_file_bytes
 from app.models.document import MedicalDocument
 from app.models.patient import PatientProfile
 from app.models.ai_engine import (
@@ -94,17 +97,26 @@ async def extract_document_text(
     filename = ""
 
     if document_id:
-        doc = db.query(MedicalDocument).filter(MedicalDocument.id == document_id).first()
+        doc = db.query(MedicalDocument).filter(MedicalDocument.id == document_id, MedicalDocument.deleted_at.is_(None)).first()
         if not doc:
             raise HTTPException(status_code=404, detail="Medical document not found")
-        # RBAC Check
-        if current_user.role == UserRole.PATIENT:
+        if current_user.role == UserRole.PATIENT.value:
             patient_profile = db.query(PatientProfile).filter(PatientProfile.user_id == current_user.id).first()
             if not patient_profile or doc.patient_id != patient_profile.id:
                 raise HTTPException(status_code=403, detail="Unauthorized access to document")
-        target_path = doc.file_path
+        elif current_user.role not in ADMIN_PORTAL_ROLES:
+            verify_staff_patient_access(db, current_user, doc.patient_id)
         mime_type = doc.mime_type
         filename = doc.original_filename
+        if getattr(doc, "storage_backend", "local") == "s3":
+            raw_bytes = read_stored_file_bytes(doc.file_path, storage_backend="s3", storage_key=doc.storage_key)
+            ext = os.path.splitext(filename)[1] or ".pdf"
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+                tmp.write(raw_bytes)
+                temp_path = tmp.name
+            target_path = temp_path
+        else:
+            target_path = doc.file_path
     elif file:
         filename = file.filename or "upload"
         ext = os.path.splitext(filename)[1].lower()

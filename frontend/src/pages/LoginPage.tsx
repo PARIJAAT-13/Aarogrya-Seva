@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth, SUPPORTED_LANGUAGES } from '../context/AuthContext';
+import { api } from '../services/api';
+import { COUNTRY_CODES, MfaEnrollmentFlow } from '../components/AuthMfaControls';
 import {
   HeartPulse,
   Lock,
@@ -8,20 +10,59 @@ import {
   AlertCircle,
   Loader2,
   Shield,
+  ShieldCheck,
   Stethoscope,
+  Smartphone,
+  KeyRound,
+  CheckCircle2,
+  ArrowLeft,
 } from 'lucide-react';
 import { normalizeAppLanguage, UI_COPY } from '../utils/uiText';
 
 export const LoginPage: React.FC = () => {
-  const { login, demoLogin, registerPatient, registerWorker, selectedLanguage, setLanguage } = useAuth();
+  const {
+    login,
+    demoLogin,
+    registerPatient,
+    registerWorker,
+    completeAuthSession,
+    pendingMfaChallenge,
+    clearMfaChallenge,
+    selectedLanguage,
+    setLanguage,
+  } = useAuth();
   const appLang = normalizeAppLanguage(selectedLanguage);
 
   const [activeTab, setActiveTab] = useState<'login' | 'register_patient' | 'register_worker'>('login');
+  const [loginMethod, setLoginMethod] = useState<'email' | 'mobile_otp' | 'recover'>('email');
+  const [patientRegMethod, setPatientRegMethod] = useState<'email' | 'mobile_otp'>('email');
 
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
 
+  // Mobile OTP Login state
+  const [otpCountryCode, setOtpCountryCode] = useState('+91');
+  const [otpPhone, setOtpPhone] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [infoMsg, setInfoMsg] = useState('');
+
+  // Account Recovery state
+  const [recIdentifier, setRecIdentifier] = useState('');
+  const [recCountryCode, setRecCountryCode] = useState('+91');
+  const [recPhoneConfirm, setRecPhoneConfirm] = useState('');
+  const [recOtpCode, setRecOtpCode] = useState('');
+  const [recNewPassword, setRecNewPassword] = useState('');
+  const [recStep, setRecStep] = useState<'request' | 'confirm'>('request');
+
+  // Admin MFA challenge verification state
+  const [mfaVerifyCode, setMfaVerifyCode] = useState('');
+
   // Patient Register state
+  const [pCountryCode, setPCountryCode] = useState('+91');
+  const [pRegOtpSent, setPRegOtpSent] = useState(false);
+  const [pRegOtpCode, setPRegOtpCode] = useState('');
   const [pEmail, setPEmail] = useState('');
   const [pPassword, setPPassword] = useState('');
   const [pFullName, setPFullName] = useState('');
@@ -45,6 +86,110 @@ export const LoginPage: React.FC = () => {
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
+
+  const handleRequestOtp = async (phone: string, cc: string, purpose: 'login' | 'register', isResend = false) => {
+    setErrorMsg('');
+    setInfoMsg('');
+    setIsLoading(true);
+    try {
+      const fn = isResend ? api.resendOtp : api.requestOtp;
+      const res = await fn({ phone_number: phone.trim(), country_code: cc, purpose });
+      setResendCooldown(res.resend_cooldown_seconds || 60);
+      setInfoMsg(res.message || 'Verification code sent to your mobile number.');
+      if (purpose === 'login') setOtpSent(true);
+      if (purpose === 'register') setPRegOtpSent(true);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Could not send OTP verification code.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleOtpLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setIsLoading(true);
+    try {
+      const res = await api.otpLogin({
+        phone_number: otpPhone.trim(),
+        country_code: otpCountryCode,
+        otp_code: otpCode.trim(),
+      });
+      await completeAuthSession(res);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Invalid or expired verification code.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleRecoveryRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setInfoMsg('');
+    setIsLoading(true);
+    try {
+      const res = await api.requestRecovery({
+        identifier: recIdentifier.trim(),
+        country_code: recCountryCode,
+      });
+      setInfoMsg(res.message);
+      if (!recIdentifier.includes('@')) {
+        setRecPhoneConfirm(recIdentifier.trim());
+      }
+      setRecStep('confirm');
+      setResendCooldown(60);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Could not start account recovery.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleRecoveryConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setIsLoading(true);
+    try {
+      const res = await api.confirmRecovery({
+        phone_number: recPhoneConfirm.trim(),
+        country_code: recCountryCode,
+        otp_code: recOtpCode.trim(),
+        new_password: recNewPassword,
+      });
+      await completeAuthSession(res);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Account recovery verification failed.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleMfaVerifySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingMfaChallenge) return;
+    setErrorMsg('');
+    setIsLoading(true);
+    try {
+      const res = await api.verifyMfa({
+        mfa_challenge_token: pendingMfaChallenge.token,
+        code: mfaVerifyCode.trim(),
+      });
+      await completeAuthSession(res);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Invalid authenticator or recovery code.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const handleDemoLogin = async (role: 'admin' | 'healthcare_worker' | 'asha_worker' | 'patient') => {
     setErrorMsg('');
@@ -76,18 +221,36 @@ export const LoginPage: React.FC = () => {
     setErrorMsg('');
     setIsLoading(true);
     try {
-      await registerPatient({
-        email: pEmail.trim(),
-        password: pPassword,
-        full_name: pFullName.trim(),
-        phone_number: pPhone.trim(),
-        date_of_birth: pDob,
-        gender: pGender,
-        village: pVillage.trim(),
-        district: pDistrict.trim(),
-        state: pState.trim(),
-        preferred_language: pLanguage,
-      });
+      if (patientRegMethod === 'mobile_otp') {
+        const res = await api.registerMobile({
+          phone_number: pPhone.trim(),
+          country_code: pCountryCode,
+          otp_code: pRegOtpCode.trim(),
+          full_name: pFullName.trim(),
+          date_of_birth: pDob,
+          gender: pGender,
+          village: pVillage.trim(),
+          district: pDistrict.trim(),
+          state: pState.trim(),
+          preferred_language: pLanguage,
+          email: pEmail.trim() || undefined,
+          password: pPassword || undefined,
+        });
+        await completeAuthSession(res);
+      } else {
+        await registerPatient({
+          email: pEmail.trim(),
+          password: pPassword,
+          full_name: pFullName.trim(),
+          phone_number: pPhone.trim(),
+          date_of_birth: pDob,
+          gender: pGender,
+          village: pVillage.trim(),
+          district: pDistrict.trim(),
+          state: pState.trim(),
+          preferred_language: pLanguage,
+        });
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'Registration failed.');
     } finally {
@@ -157,6 +320,99 @@ export const LoginPage: React.FC = () => {
       </div>
 
       <div className="max-w-xl w-full mx-auto bg-white p-6 sm:p-8 rounded-2xl border border-[#C0C9BF] space-y-6">
+        {pendingMfaChallenge ? (
+          <div className="space-y-5">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#EAF3E9] border border-[#C0C9BF] flex items-center justify-center shrink-0 text-[#004526]">
+                <ShieldCheck className="w-6 h-6" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 className="text-xl font-heading text-[#18201B]">
+                  {pendingMfaChallenge.enrollmentRequired
+                    ? 'Administrator Two-Factor Setup Required'
+                    : 'Administrator Two-Factor Verification'}
+                </h2>
+                <p className="text-sm text-[#47524B]">
+                  Account: <strong>{pendingMfaChallenge.user.email}</strong> ({pendingMfaChallenge.user.role})
+                </p>
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div
+                role="alert"
+                className="p-4 rounded-2xl bg-[#FFDAD6] border border-[#BA1A1A] text-base text-[#18201B] flex items-center gap-2.5"
+              >
+                <AlertCircle className="w-5 h-5 shrink-0 text-[#BA1A1A]" aria-hidden="true" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            {pendingMfaChallenge.enrollmentRequired ? (
+              <MfaEnrollmentFlow
+                challengeToken={pendingMfaChallenge.token}
+                onCompleted={async (res) => {
+                  if (res.access_token && res.user) {
+                    await completeAuthSession({
+                      access_token: res.access_token,
+                      refresh_token: res.refresh_token,
+                      token_type: res.token_type || 'bearer',
+                      user: res.user,
+                    });
+                  }
+                }}
+                onCancel={() => {
+                  clearMfaChallenge();
+                  setErrorMsg('');
+                }}
+              />
+            ) : (
+              <form onSubmit={handleMfaVerifySubmit} className="space-y-4">
+                <div>
+                  <label htmlFor="mfa-code-input" className="block font-semibold text-[#18201B] mb-1.5">
+                    6-Digit Authenticator Code or Backup Recovery Code
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="w-5 h-5 text-[#47524B] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                    <input
+                      id="mfa-code-input"
+                      type="text"
+                      required
+                      value={mfaVerifyCode}
+                      onChange={(e) => setMfaVerifyCode(e.target.value)}
+                      placeholder="123456 or A1B2-C3D4"
+                      className="w-full min-h-12 pl-11 pr-4 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl font-mono text-base tracking-wider text-[#18201B]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="flex-1 min-h-12 py-3 px-5 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {isLoading && <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />}
+                    <span>Verify &amp; Sign In</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearMfaChallenge();
+                      setMfaVerifyCode('');
+                      setErrorMsg('');
+                    }}
+                    className="min-h-12 px-4 py-2.5 bg-white border border-[#C0C9BF] hover:bg-[#F8FAF4] text-[#18201B] font-semibold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>Back</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        ) : (
+          <>
         {/* Quick Access Buttons */}
         <div className="p-4 bg-[#F8FAF4] rounded-2xl border border-[#C0C9BF] space-y-3">
           <div className="text-sm font-semibold text-[#18201B]">
@@ -256,59 +512,402 @@ export const LoginPage: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 1: LOGIN FORM */}
-        {activeTab === 'login' && (
-          <form onSubmit={handleLoginSubmit} className="space-y-4 text-base">
-            <div>
-              <label htmlFor="login-email" className="block font-semibold text-[#18201B] mb-1.5">
-                Email Address
-              </label>
-              <div className="relative">
-                <Mail className="w-5 h-5 text-[#47524B] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                <input
-                  id="login-email"
-                  type="email"
-                  required
-                  value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                  placeholder="name@example.com"
-                  className="w-full min-h-12 pl-11 pr-4 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="login-password" className="block font-semibold text-[#18201B] mb-1.5">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="w-5 h-5 text-[#47524B] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                <input
-                  id="login-password"
-                  type="password"
-                  required
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  className="w-full min-h-12 pl-11 pr-4 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="w-full min-h-12 py-3 px-5 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {isLoading && <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />}
-              <span>Sign In to AarogyaSeva</span>
-            </button>
-          </form>
+        {infoMsg && (
+          <div
+            role="status"
+            className="p-4 rounded-2xl bg-[#EAF3E9] border border-[#C0C9BF] text-base text-[#09522F] flex items-center gap-2.5"
+          >
+            <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+            <span>{infoMsg}</span>
+          </div>
         )}
 
-        {/* TAB 2: PATIENT REGISTER */}
+        {/* TAB 1: LOGIN FORM (Email + Mobile OTP + Recovery) */}
+        {activeTab === 'login' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-1.5 bg-[#F8FAF4] p-1 rounded-xl border border-[#C0C9BF] text-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginMethod('email');
+                  setErrorMsg('');
+                  setInfoMsg('');
+                }}
+                className={`min-h-11 px-2 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                  loginMethod === 'email' ? 'bg-white border border-[#C0C9BF] text-[#004526]' : 'text-[#47524B]'
+                }`}
+              >
+                Email
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginMethod('mobile_otp');
+                  setErrorMsg('');
+                  setInfoMsg('');
+                }}
+                className={`min-h-11 px-2 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                  loginMethod === 'mobile_otp' ? 'bg-white border border-[#C0C9BF] text-[#004526]' : 'text-[#47524B]'
+                }`}
+              >
+                Mobile OTP
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginMethod('recover');
+                  setErrorMsg('');
+                  setInfoMsg('');
+                }}
+                className={`min-h-11 px-2 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                  loginMethod === 'recover' ? 'bg-white border border-[#C0C9BF] text-[#004526]' : 'text-[#47524B]'
+                }`}
+              >
+                Recover Access
+              </button>
+            </div>
+
+            {loginMethod === 'email' && (
+              <form onSubmit={handleLoginSubmit} className="space-y-4 text-base">
+                <div>
+                  <label htmlFor="login-email" className="block font-semibold text-[#18201B] mb-1.5">
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-5 h-5 text-[#47524B] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                    <input
+                      id="login-email"
+                      type="email"
+                      required
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      placeholder="name@example.com"
+                      className="w-full min-h-12 pl-11 pr-4 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="login-password" className="block font-semibold text-[#18201B] mb-1.5">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-5 h-5 text-[#47524B] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                    <input
+                      id="login-password"
+                      type="password"
+                      required
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="w-full min-h-12 pl-11 pr-4 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full min-h-12 py-3 px-5 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {isLoading && <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />}
+                  <span>Sign In to AarogyaSeva</span>
+                </button>
+              </form>
+            )}
+
+            {loginMethod === 'mobile_otp' && (
+              <form onSubmit={handleOtpLoginSubmit} className="space-y-4 text-base">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label htmlFor="otp-country" className="block font-semibold text-[#18201B] mb-1">
+                      Country
+                    </label>
+                    <select
+                      id="otp-country"
+                      value={otpCountryCode}
+                      onChange={(e) => setOtpCountryCode(e.target.value)}
+                      className="w-full min-h-12 px-3 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+                    >
+                      {COUNTRY_CODES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label htmlFor="otp-phone" className="block font-semibold text-[#18201B] mb-1">
+                      Mobile Number
+                    </label>
+                    <div className="relative">
+                      <Smartphone className="w-5 h-5 text-[#47524B] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                      <input
+                        id="otp-phone"
+                        type="tel"
+                        required
+                        value={otpPhone}
+                        onChange={(e) => setOtpPhone(e.target.value)}
+                        placeholder="9876543210"
+                        className="w-full min-h-12 pl-11 pr-4 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {!otpSent ? (
+                  <button
+                    type="button"
+                    disabled={isLoading || !otpPhone.trim()}
+                    onClick={() => handleRequestOtp(otpPhone, otpCountryCode, 'login', false)}
+                    className="w-full min-h-12 py-3 px-5 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {isLoading && <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />}
+                    <span>Send 6-Digit OTP</span>
+                  </button>
+                ) : (
+                  <>
+                    <div>
+                      <label htmlFor="otp-code" className="block font-semibold text-[#18201B] mb-1">
+                        Enter 6-Digit Verification Code
+                      </label>
+                      <input
+                        id="otp-code"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value)}
+                        placeholder="000000"
+                        className="w-full min-h-12 px-4 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl font-mono text-lg tracking-widest text-[#18201B]"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap gap-2.5">
+                      <button
+                        type="submit"
+                        disabled={isLoading}
+                        className="flex-1 min-h-12 py-3 px-5 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                      >
+                        {isLoading && <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />}
+                        <span>Verify &amp; Sign In</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isLoading || resendCooldown > 0}
+                        onClick={() => handleRequestOtp(otpPhone, otpCountryCode, 'login', true)}
+                        className="min-h-12 px-4 py-2 bg-white border border-[#C0C9BF] hover:bg-[#EAF3E9] text-[#004526] font-semibold rounded-xl cursor-pointer disabled:opacity-50"
+                      >
+                        {resendCooldown > 0 ? `Resend (${resendCooldown}s)` : 'Resend OTP'}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </form>
+            )}
+
+            {loginMethod === 'recover' && (
+              recStep === 'request' ? (
+                <form onSubmit={handleRecoveryRequest} className="space-y-4 text-base">
+                  <p className="text-sm text-[#47524B]">
+                    Enter your registered email or verified mobile number to receive a recovery OTP and reset your password.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label htmlFor="rec-cc" className="block font-semibold text-[#18201B] mb-1">Country</label>
+                      <select
+                        id="rec-cc"
+                        value={recCountryCode}
+                        onChange={(e) => setRecCountryCode(e.target.value)}
+                        className="w-full min-h-12 px-3 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                      >
+                        {COUNTRY_CODES.map((c) => (
+                          <option key={c.code} value={c.code}>{c.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="rec-ident" className="block font-semibold text-[#18201B] mb-1">
+                        Email or Verified Mobile Number
+                      </label>
+                      <input
+                        id="rec-ident"
+                        type="text"
+                        required
+                        value={recIdentifier}
+                        onChange={(e) => setRecIdentifier(e.target.value)}
+                        placeholder="9876543210 or name@example.com"
+                        className="w-full min-h-12 px-4 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full min-h-12 py-3 px-5 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {isLoading && <Loader2 className="w-5 h-5 animate-spin" />}
+                    <span>Send Recovery Code</span>
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleRecoveryConfirm} className="space-y-4 text-base">
+                  <div>
+                    <label htmlFor="rec-phone-confirm" className="block font-semibold text-[#18201B] mb-1">
+                      Verified Mobile Number
+                    </label>
+                    <input
+                      id="rec-phone-confirm"
+                      type="tel"
+                      required
+                      value={recPhoneConfirm}
+                      onChange={(e) => setRecPhoneConfirm(e.target.value)}
+                      placeholder="Enter your verified mobile number"
+                      className="w-full min-h-12 px-4 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="rec-otp" className="block font-semibold text-[#18201B] mb-1">
+                        6-Digit Recovery OTP
+                      </label>
+                      <input
+                        id="rec-otp"
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={recOtpCode}
+                        onChange={(e) => setRecOtpCode(e.target.value)}
+                        placeholder="000000"
+                        className="w-full min-h-12 px-4 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl font-mono tracking-widest"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="rec-new-pass" className="block font-semibold text-[#18201B] mb-1">
+                        New Password (min 8 chars)
+                      </label>
+                      <input
+                        id="rec-new-pass"
+                        type="password"
+                        required
+                        minLength={8}
+                        value={recNewPassword}
+                        onChange={(e) => setRecNewPassword(e.target.value)}
+                        className="w-full min-h-12 px-4 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2.5">
+                    <button
+                      type="submit"
+                      disabled={isLoading}
+                      className="flex-1 min-h-12 py-3 px-5 bg-[#004526] hover:bg-[#1B5E3A] text-white font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      {isLoading && <Loader2 className="w-5 h-5 animate-spin" />}
+                      <span>Reset Password &amp; Sign In</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRecStep('request')}
+                      className="min-h-12 px-4 py-2 bg-white border border-[#C0C9BF] rounded-xl font-semibold text-[#18201B] cursor-pointer"
+                    >
+                      Back
+                    </button>
+                  </div>
+                </form>
+              )
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: PATIENT REGISTER (Email OR Mobile OTP) */}
         {activeTab === 'register_patient' && (
           <form onSubmit={handlePatientRegisterSubmit} className="space-y-4 text-base">
+            <div className="grid grid-cols-2 gap-1.5 bg-[#F8FAF4] p-1 rounded-xl border border-[#C0C9BF] text-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  setPatientRegMethod('email');
+                  setErrorMsg('');
+                  setInfoMsg('');
+                }}
+                className={`min-h-11 px-2 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                  patientRegMethod === 'email' ? 'bg-white border border-[#C0C9BF] text-[#004526]' : 'text-[#47524B]'
+                }`}
+              >
+                Register with Email
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPatientRegMethod('mobile_otp');
+                  setErrorMsg('');
+                  setInfoMsg('');
+                }}
+                className={`min-h-11 px-2 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                  patientRegMethod === 'mobile_otp' ? 'bg-white border border-[#C0C9BF] text-[#004526]' : 'text-[#47524B]'
+                }`}
+              >
+                Register with Mobile OTP
+              </button>
+            </div>
+
+            {patientRegMethod === 'mobile_otp' && (
+              <div className="p-4 rounded-2xl bg-[#F8FAF4] border border-[#C0C9BF] space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-sm font-semibold text-[#18201B] mb-1">Country</label>
+                    <select
+                      value={pCountryCode}
+                      onChange={(e) => setPCountryCode(e.target.value)}
+                      className="w-full min-h-12 px-3 py-2 bg-white border border-[#C0C9BF] rounded-xl"
+                    >
+                      {COUNTRY_CODES.map((c) => (
+                        <option key={c.code} value={c.code}>{c.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-sm font-semibold text-[#18201B] mb-1">Mobile Number *</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="tel"
+                        required
+                        value={pPhone}
+                        onChange={(e) => setPPhone(e.target.value)}
+                        placeholder="9876543210"
+                        className="flex-1 min-h-12 px-3.5 py-2 bg-white border border-[#C0C9BF] rounded-xl"
+                      />
+                      <button
+                        type="button"
+                        disabled={isLoading || !pPhone.trim() || (pRegOtpSent && resendCooldown > 0)}
+                        onClick={() => handleRequestOtp(pPhone, pCountryCode, 'register', pRegOtpSent)}
+                        className="min-h-12 px-3.5 py-2 bg-[#004526] text-white text-sm font-semibold rounded-xl cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        {pRegOtpSent ? (resendCooldown > 0 ? `${resendCooldown}s` : 'Resend') : 'Send OTP'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                {pRegOtpSent && (
+                  <div>
+                    <label className="block text-sm font-semibold text-[#18201B] mb-1">6-Digit OTP Code *</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      maxLength={6}
+                      value={pRegOtpCode}
+                      onChange={(e) => setPRegOtpCode(e.target.value)}
+                      placeholder="Enter OTP received on SMS"
+                      className="w-full min-h-12 px-3.5 py-2 bg-white border border-[#C0C9BF] rounded-xl font-mono tracking-widest"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="block font-semibold text-[#18201B] mb-1">Full Name *</label>
@@ -320,31 +919,37 @@ export const LoginPage: React.FC = () => {
                   className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
                 />
               </div>
+              {patientRegMethod === 'email' && (
+                <div>
+                  <label className="block font-semibold text-[#18201B] mb-1">Phone Number *</label>
+                  <input
+                    type="text"
+                    required
+                    value={pPhone}
+                    onChange={(e) => setPPhone(e.target.value)}
+                    className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
+                  />
+                </div>
+              )}
               <div>
-                <label className="block font-semibold text-[#18201B] mb-1">Phone Number *</label>
-                <input
-                  type="text"
-                  required
-                  value={pPhone}
-                  onChange={(e) => setPPhone(e.target.value)}
-                  className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-[#18201B] mb-1">Email *</label>
+                <label className="block font-semibold text-[#18201B] mb-1">
+                  Email {patientRegMethod === 'email' ? '*' : '(Optional)'}
+                </label>
                 <input
                   type="email"
-                  required
+                  required={patientRegMethod === 'email'}
                   value={pEmail}
                   onChange={(e) => setPEmail(e.target.value)}
                   className="w-full min-h-12 px-3.5 py-2 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-[#18201B] mb-1">Password *</label>
+                <label className="block font-semibold text-[#18201B] mb-1">
+                  Password {patientRegMethod === 'email' ? '*' : '(Optional)'}
+                </label>
                 <input
                   type="password"
-                  required
+                  required={patientRegMethod === 'email'}
                   minLength={6}
                   value={pPassword}
                   onChange={(e) => setPPassword(e.target.value)}
@@ -523,6 +1128,8 @@ export const LoginPage: React.FC = () => {
               <span>Register Health Worker</span>
             </button>
           </form>
+        )}
+          </>
         )}
       </div>
     </div>

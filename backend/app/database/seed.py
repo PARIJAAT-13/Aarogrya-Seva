@@ -15,7 +15,9 @@ logger = logging.getLogger("uvicorn.error")
 def seed_database(db: Session):
     """Seed initial demonstration data if database is empty."""
     from app.database.seed_milestone3 import ensure_milestone3_columns
+    from app.core.rbac import ensure_foundation_columns
     ensure_milestone3_columns(db.get_bind())
+    ensure_foundation_columns(db.get_bind())
     admin_exists = db.query(User).filter(User.email == "admin@ruralhealth.org").first()
     if admin_exists:
         return
@@ -497,5 +499,12 @@ Agricultural workers face unique environmental and occupational hazards during h
     db.add(ActivityLog(user_id=admin.id, action="SEED_DATA", resource_type="database", details="Sample patients, workers, clinical records, and health articles generated"))
 
     db.commit()
+    try:
+        from app.database.seed_milestone3 import seed_milestone3_data
+        from app.core.rbac import seed_rbac_and_foundation
+        seed_milestone3_data(db)
+        seed_rbac_and_foundation(db)
+    except Exception as exc:
+        logger.warning(f"Post-seed enterprise setup warning: {type(exc).__name__}")
     logger.info("AarogyaSeva database seeded successfully with comprehensive demonstration data!")
 

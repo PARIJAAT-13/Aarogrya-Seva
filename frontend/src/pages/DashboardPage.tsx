@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FileText,
   Languages,
@@ -15,9 +15,14 @@ import {
   Stethoscope,
   Type,
   PhoneCall,
+  FolderLock,
+  Clock,
+  FileSpreadsheet,
+  NotebookPen,
 } from 'lucide-react';
+import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { normalizeAppLanguage, UI_COPY } from '../utils/uiText';
+import { normalizeAppLanguage, PATIENT_HUB_COPY, UI_COPY } from '../utils/uiText';
 import { FamilyContextBanner } from '../components/SpeakGuide';
 
 interface DashboardPageProps {
@@ -84,13 +89,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   setActiveTab,
   onOpenSevakChat,
 }) => {
-  const { user, selectedLanguage, simpleMode, toggleSimpleMode } = useAuth();
+  const { user, selectedLanguage, simpleMode, toggleSimpleMode, activeFamilyMember } = useAuth();
   const lang = normalizeAppLanguage(selectedLanguage);
   const copy = UI_COPY[lang].home;
   const commonCopy = UI_COPY[lang].common;
 
   const [homeQuestion, setHomeQuestion] = React.useState('');
+  const [hubSummary, setHubSummary] = useState<any | null>(null);
   const firstName = user?.full_name?.split(' ')[0] || '';
+
+  useEffect(() => {
+    if (user?.role === 'patient') {
+      api.getPatientDashboardSummary(activeFamilyMember?.id).then(setHubSummary).catch(() => {});
+    }
+  }, [user?.id, user?.role, activeFamilyMember?.id]);
 
   const openSevakWith = (question?: string) => {
     if (onOpenSevakChat) {
@@ -341,14 +353,70 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           {copy.dailyCareHeading}
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {(() => {
+            const hc = PATIENT_HUB_COPY[normalizeAppLanguage(selectedLanguage)].cards;
+            return (
+              <>
+          <button
+            type="button"
+            onClick={() => setActiveTab('vault')}
+            className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
+          >
+            <FolderLock className="w-6 h-6 text-[#004526]" aria-hidden="true" />
+            <h3 className="font-heading text-lg text-[#18201B]">{hc.vaultTitle}</h3>
+            <p className="text-sm text-[#47524B]">
+              {hubSummary
+                ? `${hubSummary.counts.documents} docs • ${hubSummary.counts.allergies} allergies`
+                : hc.vaultDesc}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('timeline')}
+            className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
+          >
+            <Clock className="w-6 h-6 text-[#004526]" aria-hidden="true" />
+            <h3 className="font-heading text-lg text-[#18201B]">{hc.timelineTitle}</h3>
+            <p className="text-sm text-[#47524B]">{hc.timelineDesc}</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('report_compare')}
+            className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-6 h-6 text-[#C85A32]" aria-hidden="true" />
+            <h3 className="font-heading text-lg text-[#18201B]">{hc.reportCompareTitle}</h3>
+            <p className="text-sm text-[#47524B]">
+              {hubSummary
+                ? `${hubSummary.counts.structured_reports} structured lab reports analyzed`
+                : hc.reportCompareDesc}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('journal_calendar')}
+            className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
+          >
+            <NotebookPen className="w-6 h-6 text-[#004526]" aria-hidden="true" />
+            <h3 className="font-heading text-lg text-[#18201B]">{hc.journalCardTitle}</h3>
+            <p className="text-sm text-[#47524B]">{hc.journalCardDesc}</p>
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('preview_reminders')}
             className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
           >
             <Bell className="w-6 h-6 text-[#C85A32]" aria-hidden="true" />
-            <h3 className="font-heading text-lg text-[#18201B]">Medicine &amp; Visits</h3>
-            <p className="text-sm text-[#47524B]">Track daily tablets and clinic follow-up dates.</p>
+            <h3 className="font-heading text-lg text-[#18201B]">{hc.medsTitle}</h3>
+            <p className="text-sm text-[#47524B]">
+              {hubSummary
+                ? `${hubSummary.counts.active_medications} active meds • ${hubSummary.counts.taken_today} taken today`
+                : hc.medsDesc}
+            </p>
           </button>
 
           <button
@@ -357,8 +425,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
           >
             <Users className="w-6 h-6 text-[#004526]" aria-hidden="true" />
-            <h3 className="font-heading text-lg text-[#18201B]">Family Profiles</h3>
-            <p className="text-sm text-[#47524B]">Separate records for children and elders.</p>
+            <h3 className="font-heading text-lg text-[#18201B]">{hc.familyTitle}</h3>
+            <p className="text-sm text-[#47524B]">
+              {hubSummary
+                ? `${hubSummary.counts.family_members} family profiles managed safely`
+                : hc.familyDesc}
+            </p>
           </button>
 
           <button
@@ -367,8 +439,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
           >
             <MapPin className="w-6 h-6 text-[#004526]" aria-hidden="true" />
-            <h3 className="font-heading text-lg text-[#18201B]">Verified Facilities</h3>
-            <p className="text-sm text-[#47524B]">Search PHCs, hospitals, and 108 / 104 helplines.</p>
+            <h3 className="font-heading text-lg text-[#18201B]">{hc.resourcesTitle}</h3>
+            <p className="text-sm text-[#47524B]">{hc.resourcesDesc}</p>
           </button>
 
           {user?.role !== 'patient' ? (
@@ -388,10 +460,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               className="text-left bg-white hover:bg-[#EAF3E9]/50 border border-[#D6CFC2] rounded-2xl p-4 shadow-sm space-y-2 cursor-pointer"
             >
               <FileText className="w-6 h-6 text-[#004526]" aria-hidden="true" />
-              <h3 className="font-heading text-lg text-[#18201B]">My Documents</h3>
-              <p className="text-sm text-[#47524B]">Upload prescriptions and keep key guides offline.</p>
+              <h3 className="font-heading text-lg text-[#18201B]">{hc.myDocsTitle}</h3>
+              <p className="text-sm text-[#47524B]">{hc.myDocsDesc}</p>
             </button>
           )}
+              </>
+            );
+          })()}
         </div>
       </section>
 

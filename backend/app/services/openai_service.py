@@ -9,6 +9,7 @@ import os
 import json
 import logging
 import re
+import time
 from typing import Dict, Any, List, Optional
 import openai
 from app.core.config import settings
@@ -38,14 +39,82 @@ class OpenAIService:
     _active_model_used: str = ""
 
     @classmethod
+    def _read_db_setting(cls, key: str) -> Optional[str]:
+        try:
+            from app.database.session import SessionLocal
+            from app.models.enterprise import SystemSetting
+            db = SessionLocal()
+            try:
+                row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+                return row.value_json if row else None
+            finally:
+                db.close()
+        except Exception:
+            return None
+
+    @classmethod
+    def _record_usage_event(
+        cls,
+        *,
+        feature_type: str,
+        model: str,
+        latency_ms: float,
+        status: str,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        error_code: Optional[str] = None,
+    ) -> None:
+        try:
+            from app.database.session import SessionLocal
+            from app.models.admin_ops import AiUsageEvent
+            total_tokens = prompt_tokens + completion_tokens
+            # Approximate mini-tier blended pricing ($0.15/1M in, $0.60/1M out) when token counts exist
+            est_cost = round((prompt_tokens * 0.00000015) + (completion_tokens * 0.0000006), 6)
+            db = SessionLocal()
+            try:
+                db.add(
+                    AiUsageEvent(
+                        feature_type=feature_type,
+                        provider="openai",
+                        model=model,
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        total_tokens=total_tokens,
+                        estimated_cost_usd=est_cost,
+                        latency_ms=round(latency_ms, 2),
+                        status=status,
+                        error_code=error_code,
+                    )
+                )
+                db.commit()
+            finally:
+                db.close()
+        except Exception:
+            pass
+
+    @classmethod
     def get_api_key(cls) -> str:
-        """Securely reads API key from environment configuration without exposing it."""
+        """Securely reads API key from environment or encrypted admin setting without exposing it."""
+        enc_key = cls._read_db_setting("ai.runtime_key_encrypted")
+        if enc_key and enc_key != "null":
+            try:
+                from app.services.mfa_service import decrypt_totp_secret
+                decrypted = decrypt_totp_secret(enc_key.strip('"'))
+                if decrypted:
+                    return decrypted.strip()
+            except Exception:
+                pass
         key = getattr(settings, "OPENAI_API_KEY", "") or os.getenv("OPENAI_API_KEY", "")
         return key.strip()
 
     @classmethod
     def get_model(cls) -> str:
-        """Reads target model from environment configuration, defaulting to gpt-5.4-mini."""
+        """Reads target model from admin setting or environment configuration, defaulting to gpt-5.4-mini."""
+        db_model = cls._read_db_setting("ai.model")
+        if db_model and db_model != "null":
+            clean = db_model.strip().strip('"')
+            if clean:
+                return clean
         model = getattr(settings, "OPENAI_MODEL", "") or os.getenv("OPENAI_MODEL", "gpt-5.4-mini")
         return model.strip() or "gpt-5.4-mini"
 
@@ -78,7 +147,11 @@ class OpenAIService:
     @classmethod
     def get_max_output_tokens(cls) -> int:
         """Returns configured output token cap per request for cost control."""
-        val = getattr(settings, "OPENAI_MAX_OUTPUT_TOKENS", 1000) or int(os.getenv("OPENAI_MAX_OUTPUT_TOKENS", "1000"))
+        db_val = cls._read_db_setting("ai.max_output_tokens")
+        if db_val and db_val.strip().strip('"').isdigit():
+            val = int(db_val.strip().strip('"'))
+        else:
+            val = getattr(settings, "OPENAI_MAX_OUTPUT_TOKENS", 1000) or int(os.getenv("OPENAI_MAX_OUTPUT_TOKENS", "1000"))
         return max(128, min(int(val), 4096))
 
     @classmethod
@@ -110,6 +183,7 @@ class OpenAIService:
         client = cls.get_client(custom_key=custom_key)
         model = target_model or cls.get_active_model()
         max_tokens = cls.get_max_output_tokens()
+        started = time.perf_counter()
 
         # Primary: Official Responses API
         try:
@@ -121,6 +195,17 @@ class OpenAIService:
                 max_output_tokens=max_tokens,
             )
             cls._active_model_used = model
+            usage = getattr(response, "usage", None)
+            p_tok = int(getattr(usage, "input_tokens", 0) or 0) if usage else 0
+            c_tok = int(getattr(usage, "output_tokens", 0) or 0) if usage else 0
+            cls._record_usage_event(
+                feature_type="clinical_ai",
+                model=model,
+                latency_ms=(time.perf_counter() - started) * 1000.0,
+                status="success",
+                prompt_tokens=p_tok,
+                completion_tokens=c_tok,
+            )
             # Response in OpenAI SDK exposes output_text property
             if hasattr(response, "output_text") and response.output_text:
                 return response.output_text
@@ -148,10 +233,24 @@ class OpenAIService:
                         custom_key=custom_key,
                     )
             cls._log_safe_openai_error("responses", bre, model)
+            cls._record_usage_event(
+                feature_type="clinical_ai",
+                model=model,
+                latency_ms=(time.perf_counter() - started) * 1000.0,
+                status="failed",
+                error_code=type(bre).__name__,
+            )
             raise bre
 
         except (openai.AuthenticationError, openai.RateLimitError, openai.APITimeoutError, openai.APIConnectionError) as api_err:
             cls._log_safe_openai_error("responses", api_err, model)
+            cls._record_usage_event(
+                feature_type="clinical_ai",
+                model=model,
+                latency_ms=(time.perf_counter() - started) * 1000.0,
+                status="failed",
+                error_code=type(api_err).__name__,
+            )
             raise api_err
 
         except (AttributeError, NotImplementedError):
@@ -166,6 +265,15 @@ class OpenAIService:
                 ],
                 temperature=0.2,
                 max_tokens=max_tokens,
+            )
+            usage = getattr(completion, "usage", None)
+            cls._record_usage_event(
+                feature_type="clinical_ai",
+                model=model,
+                latency_ms=(time.perf_counter() - started) * 1000.0,
+                status="success",
+                prompt_tokens=int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0,
+                completion_tokens=int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
             )
             return completion.choices[0].message.content or ""
 

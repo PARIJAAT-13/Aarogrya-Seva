@@ -91,6 +91,25 @@ html.simple-mode select {
   min-height: 52px;
 }
 
+/* High-Contrast Accessibility Mode */
+html.high-contrast body {
+  background-color: #FFFFFF !important;
+  color: #000000 !important;
+}
+
+html.high-contrast section,
+html.high-contrast .bg-white,
+html.high-contrast .bg-\[\#F8FAF4\],
+html.high-contrast .bg-\[\#FBF7F0\] {
+  border-color: #000000 !important;
+  color: #000000 !important;
+}
+
+html.high-contrast a,
+html.high-contrast button {
+  border-width: 2px;
+}
+
 .font-mono {
   font-family: 'Red Hat Mono', ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;

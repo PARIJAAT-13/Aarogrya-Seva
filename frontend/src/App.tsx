@@ -1,9 +1,13 @@
 import React, { useState, useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { Footer } from './components/Footer';
 import { DashboardPage } from './pages/DashboardPage';
+import { AdminPortalPage } from './pages/AdminPortalPage';
+import { ProfessionalPortalPage } from './pages/ProfessionalPortalPage';
+import { WorkerPortalPage } from './pages/WorkerPortalPage';
 import { HealthHelpHubPage } from './pages/HealthHelpHubPage';
 import { PatientsPage } from './pages/PatientsPage';
 import { WorkersPage } from './pages/WorkersPage';
@@ -33,6 +37,10 @@ import { SevakAssistantPreviewPage } from './pages/SevakAssistantPreviewPage';
 import { FamilyProfilesPage } from './pages/FamilyProfilesPage';
 import { AshaWorkerPage } from './pages/AshaWorkerPage';
 import { LocalResourcesPage } from './pages/LocalResourcesPage';
+import { PatientVaultPage } from './pages/patient/PatientVaultPage';
+import { HealthTimelinePage } from './pages/patient/HealthTimelinePage';
+import { ReportComparisonPage } from './pages/patient/ReportComparisonPage';
+import { JournalAndCalendarPage } from './pages/patient/JournalAndCalendarPage';
 import { OfflineAndSyncBanner } from './components/SpeakGuide';
 
 // Modals
@@ -61,6 +69,10 @@ const SUB_PAGE_BACK_TARGET: Record<string, { target: string; label: string }> = 
   resources: { target: 'health_help', label: 'Back to Health Help' },
   preview_voice: { target: 'health_help', label: 'Back to Health Help' },
   family_profiles: { target: 'profile', label: 'Back to Profile' },
+  vault: { target: 'dashboard', label: 'Back to Home' },
+  timeline: { target: 'dashboard', label: 'Back to Home' },
+  report_compare: { target: 'vault', label: 'Back to Health Vault' },
+  journal_calendar: { target: 'dashboard', label: 'Back to Home' },
   asha_mode: { target: 'profile', label: 'Back to Profile' },
   patients: { target: 'profile', label: 'Back to Profile' },
   workers: { target: 'profile', label: 'Back to Profile' },
@@ -70,9 +82,21 @@ const SUB_PAGE_BACK_TARGET: Record<string, { target: string; label: string }> = 
 
 const MainLayout: React.FC = () => {
   const { user, isLoading } = useAuth();
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const navigate = useNavigate();
+  const location = useLocation();
+  const params = useParams<{ tab?: string }>();
+  const urlTab = params.tab || 'dashboard';
+  const [activeTab, setActiveTab] = useState(urlTab);
   const [previousTab, setPreviousTab] = useState('dashboard');
-  const [sevakInitialQuestion, setSevakInitialQuestion] = useState<string | undefined>(undefined);
+  const [sevakInitialQuestion, setSevakInitialQuestion] = useState<string | undefined>(
+    (location.state as { question?: string } | null)?.question
+  );
+
+  useEffect(() => {
+    if (urlTab && urlTab !== activeTab) {
+      setActiveTab(urlTab);
+    }
+  }, [urlTab]);
 
   const [patients, setPatients] = useState<Patient[]>([]);
   const [documents, setDocuments] = useState<MedicalDocument[]>([]);
@@ -99,6 +123,7 @@ const MainLayout: React.FC = () => {
       setPreviousTab(activeTab);
       setActiveTab(nextTab);
     }
+    navigate(`/patient/${nextTab}`);
   };
 
   const handleOpenSevak = (question?: string) => {
@@ -167,12 +192,26 @@ const MainLayout: React.FC = () => {
       'family_profiles',
       'preview_voice',
       'preview_sevak',
+      'vault',
+      'timeline',
+      'report_compare',
+      'journal_calendar',
     ];
     const workerTabs = [...commonTabs, 'asha_mode', 'patients', 'workers', 'ai_ner'];
+    const isAdminRole = [
+      'admin',
+      'super_admin',
+      'platform_admin',
+      'operations_admin',
+      'clinical_reviewer',
+      'user_support_admin',
+      'content_manager',
+      'security_auditor',
+    ].includes(role);
 
     if (role === 'patient' && !commonTabs.includes(activeTab)) {
       setActiveTab('dashboard');
-    } else if (role === 'healthcare_worker' && !workerTabs.includes(activeTab)) {
+    } else if (!isAdminRole && role !== 'patient' && !workerTabs.includes(activeTab)) {
       setActiveTab('dashboard');
     }
   }, [user?.role, user?.id, activeTab]);
@@ -375,6 +414,18 @@ const MainLayout: React.FC = () => {
         )}
         {activeTab === 'resources' && <LocalResourcesPage />}
         {activeTab === 'preview_voice' && <VoiceSupportPreviewPage />}
+        {activeTab === 'vault' && (
+          <PatientVaultPage
+            onOpenUpload={() => {
+              setUploadPreselectedPatientId(undefined);
+              setIsUploadOpen(true);
+            }}
+            onNavigateTab={navigateTo}
+          />
+        )}
+        {activeTab === 'timeline' && <HealthTimelinePage onNavigateTab={navigateTo} />}
+        {activeTab === 'report_compare' && <ReportComparisonPage />}
+        {activeTab === 'journal_calendar' && <JournalAndCalendarPage />}
       </main>
 
       {/* Small Persistent Sevak Button on Other Pages (Positioned above bottom nav on mobile) */}
@@ -469,11 +520,73 @@ const MainLayout: React.FC = () => {
   );
 };
 
+const PortalRouter: React.FC = () => {
+  const { user, isLoading, canAccessAdminPortal, canAccessProfessionalPortal, canAccessWorkerPortal } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F8FAF4] p-6 text-center">
+        <div className="w-12 h-12 rounded-2xl bg-[#EAF3E9] border border-[#C0C9BF] flex items-center justify-center mb-3">
+          <Loader2 className="w-6 h-6 animate-spin text-[#004526]" aria-hidden="true" />
+        </div>
+        <h2 className="text-xl font-heading text-[#18201B]">AarogyaSeva</h2>
+        <p className="text-base text-[#47524B] mt-1">Opening your health space...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage />;
+  }
+
+  return (
+    <Routes>
+      <Route
+        path="/admin/*"
+        element={
+          canAccessAdminPortal ? (
+            <AdminPortalPage />
+          ) : (
+            <Navigate to="/patient/dashboard" replace />
+          )
+        }
+      />
+      <Route
+        path="/professional/*"
+        element={
+          canAccessProfessionalPortal ? (
+            <ProfessionalPortalPage />
+          ) : (
+            <Navigate to="/patient/dashboard" replace />
+          )
+        }
+      />
+      <Route
+        path="/worker/*"
+        element={
+          canAccessWorkerPortal ? (
+            <WorkerPortalPage />
+          ) : (
+            <Navigate to="/patient/dashboard" replace />
+          )
+        }
+      />
+      <Route path="/login" element={<Navigate to={canAccessAdminPortal ? '/admin' : '/patient/dashboard'} replace />} />
+      <Route path="/patient/:tab" element={<MainLayout />} />
+      <Route path="/patient" element={<Navigate to="/patient/dashboard" replace />} />
+      <Route path="/" element={<Navigate to="/patient/dashboard" replace />} />
+      <Route path="*" element={<Navigate to="/patient/dashboard" replace />} />
+    </Routes>
+  );
+};
+
 export function App() {
   return (
-    <AuthProvider>
-      <MainLayout />
-    </AuthProvider>
+    <BrowserRouter>
+      <AuthProvider>
+        <PortalRouter />
+      </AuthProvider>
+    </BrowserRouter>
   );
 }
 

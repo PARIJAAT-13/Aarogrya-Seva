@@ -8,8 +8,17 @@ export const setToken = (token: string): void => {
   localStorage.setItem('aarogya_token', token);
 };
 
+export const getRefreshToken = (): string | null => {
+  return localStorage.getItem('aarogya_refresh_token');
+};
+
+export const setRefreshToken = (token: string): void => {
+  localStorage.setItem('aarogya_refresh_token', token);
+};
+
 export const removeToken = (): void => {
   localStorage.removeItem('aarogya_token');
+  localStorage.removeItem('aarogya_refresh_token');
   localStorage.removeItem('aarogya_user');
 };
 
@@ -33,7 +42,12 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     headers,
   });
 
-  const isAuthAttempt = endpoint.includes('/auth/login') || endpoint.includes('/auth/register');
+  const isAuthAttempt =
+    endpoint.includes('/auth/login') ||
+    endpoint.includes('/auth/register') ||
+    endpoint.includes('/auth/otp/') ||
+    endpoint.includes('/auth/recover/') ||
+    endpoint.includes('/auth/mfa/verify');
 
   if (response.status === 401 && !isAuthAttempt) {
     removeToken();
@@ -60,6 +74,43 @@ export const api = {
   login: (data: any) => request<any>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
   registerPatient: (data: any) => request<any>('/auth/register/patient', { method: 'POST', body: JSON.stringify(data) }),
   registerWorker: (data: any) => request<any>('/auth/register/healthcare-worker', { method: 'POST', body: JSON.stringify(data) }),
+  requestOtp: (data: { phone_number: string; country_code: string; purpose: string }) =>
+    request<any>('/auth/otp/request', { method: 'POST', body: JSON.stringify(data) }),
+  resendOtp: (data: { phone_number: string; country_code: string; purpose: string }) =>
+    request<any>('/auth/otp/resend', { method: 'POST', body: JSON.stringify(data) }),
+  otpLogin: (data: { phone_number: string; country_code: string; otp_code: string }) =>
+    request<any>('/auth/otp/login', { method: 'POST', body: JSON.stringify(data) }),
+  registerMobile: (data: any) =>
+    request<any>('/auth/register/mobile', { method: 'POST', body: JSON.stringify(data) }),
+  verifyPhone: (data: { phone_number: string; country_code: string; otp_code: string }) =>
+    request<any>('/auth/phone/verify', { method: 'POST', body: JSON.stringify(data) }),
+  changePhone: (data: { new_phone_number: string; country_code: string; otp_code: string; current_password?: string }) =>
+    request<any>('/auth/phone/change', { method: 'POST', body: JSON.stringify(data) }),
+  linkEmailIdentity: (data: { email: string; password: string }) =>
+    request<any>('/auth/link-identity/email', { method: 'POST', body: JSON.stringify(data) }),
+  requestRecovery: (data: { identifier: string; country_code: string }) =>
+    request<any>('/auth/recover/request', { method: 'POST', body: JSON.stringify(data) }),
+  confirmRecovery: (data: { phone_number: string; country_code: string; otp_code: string; new_password: string }) =>
+    request<any>('/auth/recover/confirm', { method: 'POST', body: JSON.stringify(data) }),
+  getMfaStatus: () => request<any>('/auth/mfa/status'),
+  enrollMfa: (mfaChallengeToken?: string) =>
+    request<any>('/auth/mfa/enroll', {
+      method: 'POST',
+      body: JSON.stringify(mfaChallengeToken ? { mfa_challenge_token: mfaChallengeToken } : {}),
+    }),
+  confirmMfa: (data: { code: string; mfa_challenge_token?: string }) =>
+    request<any>('/auth/mfa/confirm', { method: 'POST', body: JSON.stringify(data) }),
+  verifyMfa: (data: { mfa_challenge_token: string; code: string }) =>
+    request<any>('/auth/mfa/verify', { method: 'POST', body: JSON.stringify(data) }),
+  resetAdminMfa: (data: { user_id: number; reason: string }) =>
+    request<any>('/auth/mfa/reset', { method: 'POST', body: JSON.stringify(data) }),
+  refreshSession: (refreshToken: string) =>
+    request<any>('/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }) }),
+  listSessions: () => request<any>('/auth/sessions'),
+  logoutSession: () => request<any>('/auth/logout', { method: 'POST' }),
+  revokeSession: (sessionId: number) => request<any>(`/auth/sessions/${sessionId}`, { method: 'DELETE' }),
+  revokeAllSessions: (keepCurrent = true) =>
+    request<any>('/auth/sessions/revoke-all', { method: 'POST', body: JSON.stringify({ keep_current: keepCurrent }) }),
   getMe: () => request<any>('/auth/me'),
   updateProfile: (data: any) => request<any>('/auth/profile', { method: 'PUT', body: JSON.stringify(data) }),
   changePassword: (data: any) => request<any>('/auth/change-password', { method: 'POST', body: JSON.stringify(data) }),
@@ -105,7 +156,7 @@ export const api = {
   uploadDocument: (formData: FormData) => request<any>('/medical-documents/upload', { method: 'POST', body: formData }),
   getDocument: (id: number) => request<any>(`/medical-documents/${id}`),
   deleteDocument: (id: number) => request<any>(`/medical-documents/${id}`, { method: 'DELETE' }),
-  getDocumentDownloadUrl: (id: number) => `${API_BASE}/medical-documents/${id}/download?token=${getToken()}`,
+  getDocumentDownloadUrl: (id: number) => `${API_BASE}/medical-documents/${id}/download`,
   getDocumentViewUrl: (id: number) => `${API_BASE}/medical-documents/${id}/view`,
 
   // Prescriptions
@@ -385,5 +436,296 @@ export const api = {
     request<any>(`/resources/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   verifyHealthResource: (id: number, data: { verification_status: 'verified' | 'unverified' | 'needs_review'; last_verified_date?: string }) =>
     request<any>(`/resources/${id}/verify`, { method: 'PATCH', body: JSON.stringify(data) }),
+
+  // =========================================================================
+  // ENTERPRISE FOUNDATION (PHASE 1)
+  // =========================================================================
+  getCapabilities: () => request<any>('/v1/foundation/capabilities'),
+  listRbacRoles: () => request<any>('/v1/foundation/rbac/roles'),
+  listRbacPermissions: () => request<any>('/v1/foundation/rbac/permissions'),
+  updateRolePermissions: (roleName: string, permissionCodes: string[]) =>
+    request<any>(`/v1/foundation/rbac/roles/${encodeURIComponent(roleName)}/permissions`, {
+      method: 'PUT',
+      body: JSON.stringify({ permission_codes: permissionCodes }),
+    }),
+  listFeatureFlags: () => request<any>('/v1/foundation/feature-flags'),
+  updateFeatureFlag: (flagKey: string, enabled: boolean) =>
+    request<any>(`/v1/foundation/feature-flags/${encodeURIComponent(flagKey)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
+  listAuditEvents: (params: { category?: string; outcome?: string; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.category) q.append('category', params.category);
+    if (params.outcome) q.append('outcome', params.outcome);
+    if (params.limit) q.append('limit', params.limit.toString());
+    return request<any>(`/v1/foundation/audit-events?${q.toString()}`);
+  },
+  verifyAuditChain: () => request<any>('/v1/foundation/audit-events/verify'),
+  getFoundationMetricsSummary: () => request<any>('/v1/foundation/metrics/summary'),
+
+  // =========================================================================
+  // ENTERPRISE ADMIN COMMAND CENTRE (PHASE 3)
+  // =========================================================================
+  getAdminExecutiveOverview: (days = 30) => request<any>(`/v1/admin/executive-overview?days=${days}`),
+  adminGlobalSearch: (q: string) => request<any>(`/v1/admin/global-search?q=${encodeURIComponent(q)}`),
+
+  adminListUsers: (params: { search?: string; role?: string; account_status?: string; page?: number; page_size?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.search) q.append('search', params.search);
+    if (params.role) q.append('role', params.role);
+    if (params.account_status) q.append('account_status', params.account_status);
+    if (params.page) q.append('page', String(params.page));
+    if (params.page_size) q.append('page_size', String(params.page_size));
+    return request<any>(`/v1/admin/users?${q.toString()}`);
+  },
+  adminGetUserDetail: (userId: number) => request<any>(`/v1/admin/users/${userId}`),
+  adminUpdateUserStatus: (userId: number, data: { account_status: string; reason: string }) =>
+    request<any>(`/v1/admin/users/${userId}/status`, { method: 'PATCH', body: JSON.stringify(data) }),
+  adminUpdateUserRole: (userId: number, data: { role: string; reason: string }) =>
+    request<any>(`/v1/admin/users/${userId}/role`, { method: 'PATCH', body: JSON.stringify(data) }),
+  adminRevokeUserSessions: (userId: number) =>
+    request<any>(`/v1/admin/users/${userId}/sessions/revoke`, { method: 'POST' }),
+
+  adminListPatients: (params: { search?: string; page?: number; page_size?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.search) q.append('search', params.search);
+    if (params.page) q.append('page', String(params.page));
+    if (params.page_size) q.append('page_size', String(params.page_size));
+    return request<any>(`/v1/admin/patients?${q.toString()}`);
+  },
+  adminGetPatientOverview: (patientId: number) => request<any>(`/v1/admin/patients/${patientId}`),
+  adminSensitivePatientView: (patientId: number, data: { reason: string; confirm_password?: string }) =>
+    request<any>(`/v1/admin/patients/${patientId}/sensitive-view`, { method: 'POST', body: JSON.stringify(data) }),
+
+  adminListProfessionals: (params: { status_filter?: string; search?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (params.status_filter) q.append('status_filter', params.status_filter);
+    if (params.search) q.append('search', params.search);
+    return request<any>(`/v1/admin/professionals?${q.toString()}`);
+  },
+  adminReviewProfessional: (workerProfileId: number, data: { decision: string; license_checked: boolean; notes: string }) =>
+    request<any>(`/v1/admin/professionals/${workerProfileId}/review`, { method: 'POST', body: JSON.stringify(data) }),
+
+  adminAiOverview: () => request<any>('/v1/admin/ai/overview'),
+  adminUpdateAiConfig: (data: any) =>
+    request<any>('/v1/admin/ai/config', { method: 'PUT', body: JSON.stringify(data) }),
+
+  adminVoiceOverview: () => request<any>('/v1/admin/voice/overview'),
+  adminUpdateVoiceConfig: (data: any) =>
+    request<any>('/v1/admin/voice/config', { method: 'PUT', body: JSON.stringify(data) }),
+
+  adminOtpSecurityOverview: () => request<any>('/v1/admin/otp-security/overview'),
+  adminUpdateOtpSecurityConfig: (data: any) =>
+    request<any>('/v1/admin/otp-security/config', { method: 'PUT', body: JSON.stringify(data) }),
+  adminRevokeSession: (sessionId: number) =>
+    request<any>(`/v1/admin/sessions/${sessionId}/revoke`, { method: 'POST' }),
+
+  adminDatabaseOverview: () => request<any>('/v1/admin/database/overview'),
+  adminTriggerBackup: (data: { backup_type: string; retention_days: number; notes?: string }) =>
+    request<any>('/v1/admin/database/backups', { method: 'POST', body: JSON.stringify(data) }),
+  adminVerifyBackup: (backupId: number) =>
+    request<any>(`/v1/admin/database/backups/${backupId}/verify`, { method: 'POST' }),
+
+  adminContentOverview: () => request<any>('/v1/admin/content/overview'),
+  adminApproveContent: (data: { entity_type: 'content' | 'knowledge_base' | 'resource'; entity_id: number; approved: boolean; notes?: string }) =>
+    request<any>('/v1/admin/content/approve', { method: 'POST', body: JSON.stringify(data) }),
+
+  adminListNotifications: () => request<any>('/v1/admin/notifications'),
+  adminCreateNotification: (data: any) =>
+    request<any>('/v1/admin/notifications', { method: 'POST', body: JSON.stringify(data) }),
+
+  adminListTickets: (params: { status_filter?: string; priority?: string; search?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (params.status_filter) q.append('status_filter', params.status_filter);
+    if (params.priority) q.append('priority', params.priority);
+    if (params.search) q.append('search', params.search);
+    return request<any>(`/v1/admin/tickets?${q.toString()}`);
+  },
+  submitSupportTicket: (data: { subject: string; description: string; category: string; priority: string }) =>
+    request<any>('/v1/admin/tickets', { method: 'POST', body: JSON.stringify(data) }),
+  adminUpdateTicket: (ticketId: number, data: any) =>
+    request<any>(`/v1/admin/tickets/${ticketId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  adminOperationalAlerts: () => request<any>('/v1/admin/alerts'),
+
+  adminSearchAuditLogs: (params: { search?: string; category?: string; outcome?: string; page?: number; page_size?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.search) q.append('search', params.search);
+    if (params.category) q.append('category', params.category);
+    if (params.outcome) q.append('outcome', params.outcome);
+    if (params.page) q.append('page', String(params.page));
+    if (params.page_size) q.append('page_size', String(params.page_size));
+    return request<any>(`/v1/admin/audit-logs?${q.toString()}`);
+  },
+  adminDownloadAuditCsv: async () => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/v1/admin/audit-logs/export`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Could not export audit CSV.');
+    return res.text();
+  },
+  adminPatientIntelligenceOverview: () => request<any>('/v1/admin/patient-intelligence/overview'),
+
+  // =========================================================================
+  // ADVANCED PATIENT HEALTH INTELLIGENCE (PHASE 4)
+  // =========================================================================
+  getPatientDashboardSummary: (familyMemberId?: number) => {
+    const q = new URLSearchParams();
+    if (familyMemberId) q.append('family_member_id', String(familyMemberId));
+    return request<any>(`/v1/patient-hub/dashboard-summary?${q.toString()}`);
+  },
+  getPersonalHealthVault: (params: { family_member_id?: number; category?: string; search?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (params.family_member_id) q.append('family_member_id', String(params.family_member_id));
+    if (params.category) q.append('category', params.category);
+    if (params.search) q.append('search', params.search);
+    return request<any>(`/v1/patient-hub/vault?${q.toString()}`);
+  },
+  addAllergyRecord: (data: { allergen: string; reaction?: string; severity: string; family_member_id?: number }) =>
+    request<any>('/v1/patient-hub/allergies', { method: 'POST', body: JSON.stringify(data) }),
+  deleteAllergyRecord: (id: number) =>
+    request<any>(`/v1/patient-hub/allergies/${id}`, { method: 'DELETE' }),
+  addVaccinationRecord: (data: { vaccine_name: string; dose_label?: string; administered_date: string; next_due_date?: string; facility_name?: string; family_member_id?: number }) =>
+    request<any>('/v1/patient-hub/vaccinations', { method: 'POST', body: JSON.stringify(data) }),
+  deleteVaccinationRecord: (id: number) =>
+    request<any>(`/v1/patient-hub/vaccinations/${id}`, { method: 'DELETE' }),
+
+  getSmartHealthTimeline: (params: { family_member_id?: number; category?: string; start_date?: string; end_date?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (params.family_member_id) q.append('family_member_id', String(params.family_member_id));
+    if (params.category) q.append('category', params.category);
+    if (params.start_date) q.append('start_date', params.start_date);
+    if (params.end_date) q.append('end_date', params.end_date);
+    return request<any>(`/v1/patient-hub/timeline?${q.toString()}`);
+  },
+
+  listStructuredReports: (familyMemberId?: number) => {
+    const q = new URLSearchParams();
+    if (familyMemberId) q.append('family_member_id', String(familyMemberId));
+    return request<any>(`/v1/patient-hub/reports?${q.toString()}`);
+  },
+  analyzeLabReport: (data: { document_id?: number; raw_text?: string; report_title?: string; report_date?: string; lab_name?: string; language?: string; family_member_id?: number }) =>
+    request<any>('/v1/patient-hub/reports/analyze', { method: 'POST', body: JSON.stringify(data) }),
+  compareLabReports: (reportAId: number, reportBId: number) =>
+    request<any>('/v1/patient-hub/reports/compare', { method: 'POST', body: JSON.stringify({ report_a_id: reportAId, report_b_id: reportBId }) }),
+
+  getMedicationAdherenceOverview: (familyMemberId?: number) => {
+    const q = new URLSearchParams();
+    if (familyMemberId) q.append('family_member_id', String(familyMemberId));
+    return request<any>(`/v1/patient-hub/medications/overview?${q.toString()}`);
+  },
+
+  listShareGrants: () => request<any>('/v1/patient-hub/sharing/grants'),
+  createShareGrant: (data: { document_id: number; recipient_email: string; recipient_label?: string; allow_download: boolean; expires_in_hours: number; consent_confirmed: boolean }) =>
+    request<any>('/v1/patient-hub/sharing/grants', { method: 'POST', body: JSON.stringify(data) }),
+  revokeShareGrant: (grantId: number) =>
+    request<any>(`/v1/patient-hub/sharing/grants/${grantId}/revoke`, { method: 'POST' }),
+  listSharedWithMe: () => request<any>('/v1/patient-hub/sharing/shared-with-me'),
+  viewSharedDocument: (grantId: number) => request<any>(`/v1/patient-hub/sharing/shared-documents/${grantId}/view`),
+
+  listJournalEntries: (params: { category?: string; search?: string; family_member_id?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.category) q.append('category', params.category);
+    if (params.search) q.append('search', params.search);
+    if (params.family_member_id) q.append('family_member_id', String(params.family_member_id));
+    return request<any>(`/v1/patient-hub/journal?${q.toString()}`);
+  },
+  createJournalEntry: (data: { entry_date: string; category: string; title: string; notes: string; family_member_id?: number }) =>
+    request<any>('/v1/patient-hub/journal', { method: 'POST', body: JSON.stringify(data) }),
+  updateJournalEntry: (id: number, data: any) =>
+    request<any>(`/v1/patient-hub/journal/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteJournalEntry: (id: number) =>
+    request<any>(`/v1/patient-hub/journal/${id}`, { method: 'DELETE' }),
+
+  getPreventiveCalendar: (familyMemberId?: number) => {
+    const q = new URLSearchParams();
+    if (familyMemberId) q.append('family_member_id', String(familyMemberId));
+    return request<any>(`/v1/patient-hub/calendar?${q.toString()}`);
+  },
+  createPreventiveReminder: (data: { category: string; title: string; due_date: string; notes?: string; family_member_id?: number }) =>
+    request<any>('/v1/patient-hub/preventive-reminders', { method: 'POST', body: JSON.stringify(data) }),
+  updatePreventiveReminderStatus: (id: number, status: 'upcoming' | 'completed' | 'dismissed') =>
+    request<any>(`/v1/patient-hub/preventive-reminders/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  requestAppointmentAction: (id: number, data: { action: 'request' | 'reschedule' | 'cancel'; new_date?: string; new_time?: string; provider_name?: string; notes?: string }) =>
+    request<any>(`/v1/patient-hub/appointments/${id}/request-action`, { method: 'PATCH', body: JSON.stringify(data) }),
+
+  getEmergencyCard: () => request<any>('/v1/patient-hub/emergency-card'),
+  updateEmergencyCard: (data: any) => request<any>('/v1/patient-hub/emergency-card', { method: 'PUT', body: JSON.stringify(data) }),
+
+  personalSevakAssist: (data: { question: string; language: string; include_personal_context: boolean; prepare_doctor_questions: boolean; family_member_id?: number }) =>
+    request<any>('/v1/patient-hub/sevak/personal-assist', { method: 'POST', body: JSON.stringify(data) }),
+
+  // Phase 5 — Live Real-Time Voice AI, Ephemeral WebRTC Sessions & Neural Speech
+  getVoiceCapabilities: () => request<any>('/v1/voice/capabilities'),
+  updateVoicePreferences: (data: {
+    preferred_voice?: string;
+    speaking_speed?: number;
+    preferred_mode?: 'voice' | 'text';
+    save_conversation_history?: boolean;
+    allow_personal_context?: boolean;
+  }) => request<any>('/v1/voice/preferences', { method: 'PUT', body: JSON.stringify(data) }),
+  createRealtimeVoiceSession: (data: {
+    language: string;
+    voice?: string;
+    include_personal_context: boolean;
+    save_transcript: boolean;
+    family_member_id?: number;
+    report_id?: number;
+  }) => request<any>('/v1/voice/realtime/session', { method: 'POST', body: JSON.stringify(data) }),
+  saveRealtimeTranscriptTurn: (
+    sessionUuid: string,
+    data: { sender: 'user' | 'sevak'; content: string; language: string; urgent_flag?: boolean },
+  ) => request<any>(`/v1/voice/realtime/session/${encodeURIComponent(sessionUuid)}/transcript`, { method: 'POST', body: JSON.stringify(data) }),
+  endRealtimeVoiceSession: (
+    sessionUuid: string,
+    data: {
+      duration_seconds: number;
+      audio_input_seconds?: number;
+      audio_output_seconds?: number;
+      prompt_tokens?: number;
+      completion_tokens?: number;
+    },
+  ) => request<any>(`/v1/voice/realtime/session/${encodeURIComponent(sessionUuid)}/end`, { method: 'POST', body: JSON.stringify(data) }),
+  executeVoiceTool: (data: {
+    session_uuid?: string;
+    tool_name: string;
+    arguments: Record<string, any>;
+    family_member_id?: number;
+  }) => request<any>('/v1/voice/tools/execute', { method: 'POST', body: JSON.stringify(data) }),
+  voiceTtsBlob: async (data: { text: string; language: string; voice?: string; speed?: number }): Promise<Blob> => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/v1/voice/tts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData?.detail || 'Neural speech synthesis unavailable.');
+    }
+    return res.blob();
+  },
+  voiceSttTranscribe: async (audioFile: Blob, language: string): Promise<{ text: string; language: string }> => {
+    const token = getToken();
+    const fd = new FormData();
+    fd.append('language', language);
+    fd.append('audio', audioFile, 'speech.webm');
+    const res = await fetch(`${API_BASE}/v1/voice/stt`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: fd,
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData?.detail || 'Audio transcription unavailable.');
+    }
+    return res.json();
+  },
 };
 

@@ -1,8 +1,97 @@
-export type UserRole = 'patient' | 'healthcare_worker' | 'admin';
+export type UserRole =
+  | 'patient'
+  | 'healthcare_worker'
+  | 'healthcare_professional'
+  | 'clinical_reviewer'
+  | 'super_admin'
+  | 'platform_admin'
+  | 'operations_admin'
+  | 'user_support_admin'
+  | 'content_manager'
+  | 'security_auditor'
+  | 'admin';
+
+export interface PortalCapabilities {
+  patient: boolean;
+  admin: boolean;
+  professional: boolean;
+  worker: boolean;
+}
+
+export interface FoundationCapabilities {
+  user_id: number;
+  role: UserRole;
+  permissions: string[];
+  portals: PortalCapabilities;
+  feature_flags: Record<string, boolean>;
+  storage_backend: string;
+  storage_configured: boolean;
+  persistent_uploads_enabled?: boolean;
+}
+
+export interface RbacRoleItem {
+  id: number;
+  name: string;
+  display_name: string;
+  description?: string | null;
+  is_system: boolean;
+  is_active: boolean;
+  permissions: string[];
+}
+
+export interface RbacPermissionItem {
+  id: number;
+  code: string;
+  module: string;
+  description?: string | null;
+}
+
+export interface FeatureFlagItem {
+  key: string;
+  name: string;
+  description?: string | null;
+  enabled: boolean;
+  rollout_scope: string;
+  updated_at?: string;
+}
+
+export interface AuditEventItem {
+  id: number;
+  actor_user_id?: number | null;
+  actor_role?: string | null;
+  action: string;
+  category: string;
+  resource_type?: string | null;
+  resource_id?: string | null;
+  outcome: string;
+  reason?: string | null;
+  details?: string | null;
+  ip_address?: string | null;
+  request_id?: string | null;
+  entry_hash: string;
+  created_at: string;
+}
+
+export interface FoundationMetricsSummary {
+  api_requests_total: number;
+  api_requests_failed: number;
+  avg_latency_ms: number;
+  active_sessions: number;
+  total_users: number;
+  total_patients: number;
+  total_documents: number;
+  storage_bytes: number;
+  storage_backend: string;
+  storage_configured: boolean;
+  storage_summary: string;
+}
 
 export interface UserSummary {
   id: number;
   email: string;
+  phone_number?: string | null;
+  phone_verified?: boolean;
+  mfa_enabled?: boolean;
   role: UserRole;
   is_active: boolean;
   full_name?: string;
@@ -10,6 +99,57 @@ export interface UserSummary {
   simple_mode?: boolean;
   facility_or_village?: string;
   profile_id?: number;
+}
+
+export interface TokenResponse {
+  access_token?: string | null;
+  refresh_token?: string | null;
+  token_type: string;
+  mfa_required?: boolean;
+  mfa_enrollment_required?: boolean;
+  mfa_challenge_token?: string | null;
+  user: UserSummary;
+}
+
+export interface OtpDispatchResponse {
+  message: string;
+  phone_masked?: string;
+  expires_in_seconds: number;
+  resend_cooldown_seconds?: number;
+}
+
+export interface SessionInfoItem {
+  id: number;
+  auth_method: string;
+  device_info?: string | null;
+  ip_address?: string | null;
+  is_active: boolean;
+  is_current: boolean;
+  created_at: string;
+  last_seen_at?: string | null;
+  expires_at?: string | null;
+}
+
+export interface MfaStatusResponse {
+  mfa_enabled: boolean;
+  mfa_required_for_role: boolean;
+  remaining_recovery_codes: number;
+}
+
+export interface MfaEnrollResponse {
+  manual_entry_key: string;
+  otpauth_uri: string;
+  qr_code_data_url: string;
+}
+
+export interface MfaConfirmResponse {
+  mfa_enabled: boolean;
+  recovery_codes: string[];
+  message: string;
+  access_token?: string | null;
+  refresh_token?: string | null;
+  token_type?: string;
+  user?: UserSummary;
 }
 
 export interface Patient {

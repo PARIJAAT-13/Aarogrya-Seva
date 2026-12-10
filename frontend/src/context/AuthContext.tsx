@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { FamilyMember, UserSummary, UserRole } from '../types';
-import { api, setToken, removeToken, getToken } from '../services/api';
+import { FamilyMember, FoundationCapabilities, TokenResponse, UserSummary, UserRole } from '../types';
+import { API_BASE, api, setToken, setRefreshToken, removeToken, getToken } from '../services/api';
 
 export interface LanguageOption {
   code: string;
@@ -20,19 +20,34 @@ export const SUPPORTED_LANGUAGES: LanguageOption[] = [
   { code: 'Kannada', name: 'Kannada', native: 'ಕನ್ನಡ', bcp47: 'kn-IN' },
 ];
 
+export interface PendingMfaChallenge {
+  token: string;
+  enrollmentRequired: boolean;
+  user: UserSummary;
+}
+
 interface AuthContextType {
   user: UserSummary | null;
   token: string | null;
   isLoading: boolean;
+  pendingMfaChallenge: PendingMfaChallenge | null;
+  clearMfaChallenge: () => void;
   selectedLanguage: string;
   simpleMode: boolean;
+  highContrast: boolean;
   isOnline: boolean;
   familyMembers: FamilyMember[];
   activeFamilyMember: FamilyMember | null;
+  capabilities: FoundationCapabilities | null;
+  canAccessAdminPortal: boolean;
+  canAccessProfessionalPortal: boolean;
+  canAccessWorkerPortal: boolean;
   setActiveFamilyMember: (member: FamilyMember | null) => void;
   refreshFamilyMembers: () => Promise<void>;
   setLanguage: (lang: string) => Promise<void>;
   toggleSimpleMode: () => Promise<void>;
+  toggleHighContrast: () => void;
+  completeAuthSession: (res: TokenResponse) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   demoLogin: (role: UserRole | 'asha_worker') => Promise<void>;
   registerPatient: (data: any) => Promise<void>;
@@ -50,16 +65,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
   const [token, setTokenState] = useState<string | null>(() => getToken());
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [pendingMfaChallenge, setPendingMfaChallenge] = useState<PendingMfaChallenge | null>(null);
   const [selectedLanguage, setSelectedLanguage] = useState<string>(() => {
     return localStorage.getItem('aarogya_lang') || 'English';
   });
   const [simpleMode, setSimpleMode] = useState<boolean>(() => {
     return localStorage.getItem('aarogya_simple_mode') === 'true';
   });
+  const [highContrast, setHighContrast] = useState<boolean>(() => {
+    return localStorage.getItem('aarogya_high_contrast') === 'true';
+  });
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
+  const [capabilities, setCapabilities] = useState<FoundationCapabilities | null>(null);
   const [activeFamilyMember, setActiveFamilyMemberState] = useState<FamilyMember | null>(() => {
     const raw = localStorage.getItem('aarogya_active_family_member');
     return raw ? JSON.parse(raw) : null;
@@ -69,6 +89,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     document.documentElement.classList.toggle('simple-mode', simpleMode);
     localStorage.setItem('aarogya_simple_mode', String(simpleMode));
   }, [simpleMode]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('high-contrast', highContrast);
+    localStorage.setItem('aarogya_high_contrast', String(highContrast));
+  }, [highContrast]);
+
+  const toggleHighContrast = () => {
+    setHighContrast((prev) => !prev);
+  };
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -113,12 +142,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const refreshCapabilities = useCallback(async () => {
+    if (!getToken()) {
+      setCapabilities(null);
+      return;
+    }
+    try {
+      const caps = await api.getCapabilities();
+      setCapabilities(caps);
+    } catch {
+      // Keep graceful offline/fallback role checks
+    }
+  }, []);
+
   const logout = useCallback(() => {
+    const activeTok = getToken();
+    if (activeTok) {
+      fetch(`${API_BASE}/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${activeTok}`, 'Content-Type': 'application/json' },
+      }).catch(() => {});
+    }
     removeToken();
     setTokenState(null);
+    setPendingMfaChallenge(null);
     setUser(null);
     setFamilyMembers([]);
+    setCapabilities(null);
     setActiveFamilyMember(null);
+  }, []);
+
+  const clearMfaChallenge = useCallback(() => {
+    setPendingMfaChallenge(null);
   }, []);
 
   const refreshUser = async () => {
@@ -138,7 +193,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (typeof u.simple_mode === 'boolean') {
         setSimpleMode(u.simple_mode);
       }
-      await refreshFamilyMembers();
+      await Promise.all([refreshFamilyMembers(), refreshCapabilities()]);
     } catch {
       if (navigator.onLine) {
         logout();
@@ -159,22 +214,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
   }, []);
 
+  const completeAuthSession = async (res: TokenResponse) => {
+    if (res.mfa_required && res.mfa_challenge_token) {
+      setPendingMfaChallenge({
+        token: res.mfa_challenge_token,
+        enrollmentRequired: Boolean(res.mfa_enrollment_required),
+        user: res.user,
+      });
+      return;
+    }
+    if (!res.access_token) {
+      throw new Error('Authentication response missing access token.');
+    }
+    setToken(res.access_token);
+    setTokenState(res.access_token);
+    if (res.refresh_token) {
+      setRefreshToken(res.refresh_token);
+    }
+    setPendingMfaChallenge(null);
+    setUser(res.user);
+    localStorage.setItem('aarogya_user', JSON.stringify(res.user));
+    if (res.user.preferred_language) {
+      setSelectedLanguage(res.user.preferred_language);
+      localStorage.setItem('aarogya_lang', res.user.preferred_language);
+    }
+    if (typeof res.user.simple_mode === 'boolean') {
+      setSimpleMode(res.user.simple_mode);
+    }
+    await Promise.all([refreshFamilyMembers(), refreshCapabilities()]);
+  };
+
   const login = async (email: string, password: string) => {
     setIsLoading(true);
     try {
       const res = await api.login({ email, password });
-      setToken(res.access_token);
-      setTokenState(res.access_token);
-      setUser(res.user);
-      localStorage.setItem('aarogya_user', JSON.stringify(res.user));
-      if (res.user.preferred_language) {
-        setSelectedLanguage(res.user.preferred_language);
-        localStorage.setItem('aarogya_lang', res.user.preferred_language);
-      }
-      if (typeof res.user.simple_mode === 'boolean') {
-        setSimpleMode(res.user.simple_mode);
-      }
-      await refreshFamilyMembers();
+      await completeAuthSession(res);
     } finally {
       setIsLoading(false);
     }
@@ -196,15 +270,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
     try {
       const res = await api.registerPatient(data);
-      setToken(res.access_token);
-      setTokenState(res.access_token);
-      setUser(res.user);
-      localStorage.setItem('aarogya_user', JSON.stringify(res.user));
-      if (res.user.preferred_language) {
-        setSelectedLanguage(res.user.preferred_language);
-        localStorage.setItem('aarogya_lang', res.user.preferred_language);
-      }
-      await refreshFamilyMembers();
+      await completeAuthSession(res);
     } finally {
       setIsLoading(false);
     }
@@ -214,15 +280,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
     try {
       const res = await api.registerWorker(data);
-      setToken(res.access_token);
-      setTokenState(res.access_token);
-      setUser(res.user);
-      localStorage.setItem('aarogya_user', JSON.stringify(res.user));
-      if (res.user.preferred_language) {
-        setSelectedLanguage(res.user.preferred_language);
-        localStorage.setItem('aarogya_lang', res.user.preferred_language);
-      }
-      await refreshFamilyMembers();
+      await completeAuthSession(res);
     } finally {
       setIsLoading(false);
     }
@@ -258,21 +316,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const adminRoles = [
+    'admin',
+    'super_admin',
+    'platform_admin',
+    'operations_admin',
+    'clinical_reviewer',
+    'user_support_admin',
+    'content_manager',
+    'security_auditor',
+  ];
+  const canAccessAdminPortal = Boolean(
+    capabilities?.portals?.admin ?? (user?.role && adminRoles.includes(user.role))
+  );
+  const canAccessProfessionalPortal = Boolean(
+    capabilities?.portals?.professional ??
+      (user?.role && (user.role === 'healthcare_professional' || adminRoles.includes(user.role)))
+  );
+  const canAccessWorkerPortal = Boolean(
+    capabilities?.portals?.worker ??
+      (user?.role && (user.role === 'healthcare_worker' || adminRoles.includes(user.role)))
+  );
+
   return (
     <AuthContext.Provider
       value={{
         user,
         token,
         isLoading,
+        pendingMfaChallenge,
+        clearMfaChallenge,
         selectedLanguage,
         simpleMode,
+        highContrast,
         isOnline,
         familyMembers,
         activeFamilyMember,
+        capabilities,
+        canAccessAdminPortal,
+        canAccessProfessionalPortal,
+        canAccessWorkerPortal,
         setActiveFamilyMember,
         refreshFamilyMembers,
         setLanguage,
         toggleSimpleMode,
+        toggleHighContrast,
+        completeAuthSession,
         login,
         demoLogin,
         registerPatient,

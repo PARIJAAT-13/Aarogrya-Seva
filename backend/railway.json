@@ -1,0 +1,14 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "Dockerfile"
+  },
+  "deploy": {
+    "preDeployCommand": [
+      "python -c \"from sqlalchemy import inspect; from app.database.session import engine; import subprocess; t=set(inspect(engine).get_table_names()); ('alembic_version' not in t and 'users' in t) and subprocess.run(['alembic','stamp','004_milestone3_features'], check=True); subprocess.run(['alembic','upgrade','head'], check=True)\""
+    ],
+    "healthcheckPath": "/api/v1/health",
+    "healthcheckTimeout": 60
+  }
+}

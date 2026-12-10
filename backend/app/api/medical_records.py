@@ -1,12 +1,13 @@
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.core.dependencies import get_current_user, require_worker_or_admin
-from app.models.user import User, UserRole
+from app.core.rbac import verify_staff_patient_access
+from app.models.user import ADMIN_PORTAL_ROLES, User, UserRole
 from app.models.patient import PatientProfile
 from app.models.medical_record import MedicalRecord, PatientHistory
-from app.models.milestone3 import FamilyMember
+from app.models.milestone3 import FamilyMember, WorkerPatientAssignment
 from app.schemas.medical_record import MedicalRecordResponse, MedicalRecordCreate
 from app.services.audit_service import log_activity
 
@@ -52,6 +53,23 @@ def list_medical_records(
         if not current_user.patient_profile:
             return []
         query = query.filter(MedicalRecord.patient_id == current_user.patient_profile.id)
+    elif current_user.role not in ADMIN_PORTAL_ROLES:
+        assigned_ids = [
+            row.patient_id
+            for row in db.query(WorkerPatientAssignment.patient_id)
+            .filter(
+                WorkerPatientAssignment.worker_user_id == current_user.id,
+                WorkerPatientAssignment.is_active.is_(True),
+                WorkerPatientAssignment.consent_status == "granted",
+            )
+            .all()
+        ]
+        if patient_id is not None:
+            if patient_id not in assigned_ids:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: no active patient consent assignment.")
+            query = query.filter(MedicalRecord.patient_id == patient_id)
+        else:
+            query = query.filter(MedicalRecord.patient_id.in_(assigned_ids or [-1]))
     elif patient_id:
         query = query.filter(MedicalRecord.patient_id == patient_id)
 
@@ -73,6 +91,9 @@ def create_medical_record(
     patient = db.query(PatientProfile).filter(PatientProfile.id == payload.patient_id).first()
     if not patient:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+
+    if current_user.role not in ADMIN_PORTAL_ROLES:
+        verify_staff_patient_access(db, current_user, payload.patient_id)
 
     if payload.family_member_id is not None:
         member = (
@@ -130,6 +151,8 @@ def get_medical_record(
     if current_user.role == UserRole.PATIENT.value:
         if not current_user.patient_profile or current_user.patient_profile.id != r.patient_id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    elif current_user.role not in ADMIN_PORTAL_ROLES:
+        verify_staff_patient_access(db, current_user, r.patient_id)
 
     return map_record_response(r)
 

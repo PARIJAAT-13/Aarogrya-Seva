@@ -25,6 +25,40 @@ from app.models.milestone3 import (
     AppointmentReminder,
     LocalHealthResource,
 )
+from app.models.enterprise import (
+    RoleDefinition,
+    PermissionDefinition,
+    RolePermission,
+    UserSession,
+    AuditEvent,
+    SystemSetting,
+    FeatureFlag,
+    ApiRequestMetric,
+)
+from app.models.auth_security import (
+    OtpChallenge,
+    SmsDeliveryLog,
+    UserMfaConfig,
+    MfaRecoveryCode,
+)
+from app.models.admin_ops import (
+    AiUsageEvent,
+    ProfessionalVerificationReview,
+    SystemNotification,
+    SupportTicket,
+    DatabaseBackupRecord,
+)
+from app.models.patient_intelligence import (
+    PatientAllergyRecord,
+    PatientVaccinationRecord,
+    StructuredLabReport,
+    HealthJournalEntry,
+    PreventiveCareReminder,
+    RecordShareGrant,
+    RecordShareAccessLog,
+    EmergencyHealthCard,
+)
+from app.models.voice import VoiceSession, VoicePreference
 
 __all__ = [
     "Base",
@@ -55,4 +89,31 @@ __all__ = [
     "MedicationReminderLog",
     "AppointmentReminder",
     "LocalHealthResource",
+    "RoleDefinition",
+    "PermissionDefinition",
+    "RolePermission",
+    "UserSession",
+    "AuditEvent",
+    "SystemSetting",
+    "FeatureFlag",
+    "ApiRequestMetric",
+    "OtpChallenge",
+    "SmsDeliveryLog",
+    "UserMfaConfig",
+    "MfaRecoveryCode",
+    "AiUsageEvent",
+    "ProfessionalVerificationReview",
+    "SystemNotification",
+    "SupportTicket",
+    "DatabaseBackupRecord",
+    "PatientAllergyRecord",
+    "PatientVaccinationRecord",
+    "StructuredLabReport",
+    "HealthJournalEntry",
+    "PreventiveCareReminder",
+    "RecordShareGrant",
+    "RecordShareAccessLog",
+    "EmergencyHealthCard",
+    "VoiceSession",
+    "VoicePreference",
 ]

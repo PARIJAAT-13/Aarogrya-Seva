@@ -157,8 +157,10 @@ class AppointmentReminder(Base):
     appointment_time = Column(String(20), nullable=False)
     timezone_name = Column(String(80), default="Asia/Kolkata", nullable=False)
     location_or_facility = Column(String(255), nullable=True)
+    provider_name = Column(String(180), nullable=True)
     notes = Column(Text, nullable=True)
     status = Column(String(30), default="upcoming", nullable=False)  # upcoming, completed, missed, cancelled
+    request_status = Column(String(40), default="reminder_only", nullable=False)  # reminder_only, requested, reschedule_requested, cancel_requested
     client_sync_id = Column(String(100), nullable=True, unique=True, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

@@ -114,6 +114,53 @@ export const AdminAiControlModule: React.FC = () => {
         </div>
       </div>
 
+      {/* Gemini Live API & Zero-Cost Voice Service Status */}
+      <div className="bg-white border border-[#C0C9BF] rounded-2xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-heading font-bold text-[#18201B]">
+              Gemini Live API &amp; Voice Service Status
+            </h3>
+            <p className="text-xs text-[#47524B]">
+              Free-tier bidirectional speech-to-speech configuration. Billing and paid upgrades are strictly disabled ($0 mode).
+            </p>
+          </div>
+          <span
+            className={`px-3 py-1 rounded-full text-xs font-bold ${
+              data?.gemini_live?.configured
+                ? 'bg-[#EAF3E9] text-[#09522F]'
+                : 'bg-[#FFEDE6] text-[#703719]'
+            }`}
+          >
+            {data?.gemini_live?.configured ? 'Gemini Live Connected' : 'Awaiting GEMINI_API_KEY'}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="p-3 rounded-xl bg-[#F8FAF4] border border-[#E6ECE5]">
+            <span className="text-[#47524B]">Live Model</span>
+            <strong className="block text-[#18201B] mt-0.5 truncate">{data?.gemini_live?.model || 'gemini-2.5-flash-native-audio-preview-12-2025'}</strong>
+          </div>
+          <div className="p-3 rounded-xl bg-[#F8FAF4] border border-[#E6ECE5]">
+            <span className="text-[#47524B]">Voice Sessions (Total / Failed)</span>
+            <strong className="block text-[#18201B] mt-0.5">
+              {data?.gemini_live?.sessions_total ?? 0} / {data?.gemini_live?.failed_sessions ?? 0}
+            </strong>
+          </div>
+          <div className="p-3 rounded-xl bg-[#F8FAF4] border border-[#E6ECE5]">
+            <span className="text-[#47524B]">Rate-Limit Errors</span>
+            <strong className="block text-[#18201B] mt-0.5">{data?.gemini_live?.rate_limit_errors ?? 0}</strong>
+          </div>
+          <div className="p-3 rounded-xl bg-[#F8FAF4] border border-[#E6ECE5]">
+            <span className="text-[#47524B]">Last Successful Connection</span>
+            <strong className="block text-[#18201B] mt-0.5">
+              {data?.gemini_live?.last_successful_connection
+                ? new Date(data.gemini_live.last_successful_connection).toLocaleString()
+                : 'None recorded'}
+            </strong>
+          </div>
+        </div>
+      </div>
+
       <form onSubmit={handleSave} className="bg-white border border-[#C0C9BF] rounded-2xl p-6 space-y-4">
         <div className="flex items-center gap-2 pb-3 border-b border-[#E6ECE5]">
           <Bot className="w-5 h-5 text-[#004526]" />

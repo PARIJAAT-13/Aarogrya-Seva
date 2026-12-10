@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   ArrowLeft,
   Bell,
   BookOpen,
@@ -48,15 +49,18 @@ import {
   AdminNotificationsModule,
   AdminTicketsModule,
 } from './admin/AdminOpsGovernanceModules';
+import { AdminSystemHealthModule } from './admin/AdminSystemHealthModule';
 
 type AdminSection =
   | 'overview'
   | 'users'
   | 'rbac'
   | 'patients'
-  | 'professionals'
+  | 'doctors'
+  | 'asha_workers'
   | 'ai'
   | 'voice'
+  | 'system_health'
   | 'otp_security'
   | 'database'
   | 'audit'
@@ -65,6 +69,48 @@ type AdminSection =
   | 'flags'
   | 'tickets'
   | 'mfa_self';
+
+const SECTION_TO_PATH: Record<AdminSection, string> = {
+  overview: '/admin/dashboard',
+  users: '/admin/users',
+  rbac: '/admin/roles',
+  patients: '/admin/patients',
+  doctors: '/admin/doctors',
+  asha_workers: '/admin/asha-workers',
+  ai: '/admin/ai-services',
+  voice: '/admin/voice',
+  system_health: '/admin/system-health',
+  otp_security: '/admin/otp-security',
+  database: '/admin/database',
+  audit: '/admin/audit-logs',
+  content: '/admin/content',
+  notifications: '/admin/notifications',
+  flags: '/admin/flags',
+  tickets: '/admin/tickets',
+  mfa_self: '/admin/mfa',
+};
+
+const PATH_TO_SECTION: Record<string, AdminSection> = {
+  '/admin': 'overview',
+  '/admin/': 'overview',
+  '/admin/dashboard': 'overview',
+  '/admin/users': 'users',
+  '/admin/roles': 'rbac',
+  '/admin/patients': 'patients',
+  '/admin/doctors': 'doctors',
+  '/admin/asha-workers': 'asha_workers',
+  '/admin/ai-services': 'ai',
+  '/admin/voice': 'voice',
+  '/admin/system-health': 'system_health',
+  '/admin/otp-security': 'otp_security',
+  '/admin/database': 'database',
+  '/admin/audit-logs': 'audit',
+  '/admin/content': 'content',
+  '/admin/notifications': 'notifications',
+  '/admin/flags': 'flags',
+  '/admin/tickets': 'tickets',
+  '/admin/mfa': 'mfa_self',
+};
 
 interface NavGroup {
   group: string;
@@ -86,14 +132,16 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'users', label: 'User Directory', icon: Users, perm: 'users:read' },
       { id: 'rbac', label: 'Roles & Permissions', icon: KeyRound, perm: 'admin:portal' },
       { id: 'patients', label: 'Patients (Masked)', icon: UserCheck, perm: 'patients:read_masked' },
-      { id: 'professionals', label: 'Professionals', icon: Stethoscope, perm: 'professionals:verify' },
+      { id: 'doctors', label: 'Doctors', icon: Stethoscope, perm: 'professionals:verify' },
+      { id: 'asha_workers', label: 'ASHA Workers', icon: UserCheck, perm: 'professionals:verify' },
     ],
   },
   {
     group: 'AI, Voice & Security',
     items: [
-      { id: 'ai', label: 'AI Control Centre', icon: Bot, perm: 'ai:configure' },
+      { id: 'ai', label: 'AI Services', icon: Bot, perm: 'ai:configure' },
       { id: 'voice', label: 'Voice AI Config', icon: Mic, perm: 'voice:configure' },
+      { id: 'system_health', label: 'System Health', icon: Activity, perm: 'analytics:read' },
       { id: 'otp_security', label: 'OTP & Auth Security', icon: Smartphone, perm: 'security:read' },
       { id: 'mfa_self', label: 'My Admin MFA', icon: Lock },
     ],
@@ -111,8 +159,17 @@ const NAV_GROUPS: NavGroup[] = [
 
 export const AdminPortalPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, capabilities, logout, refreshUser } = useAuth();
-  const [section, setSection] = useState<AdminSection>('overview');
+  const resolvedSection = PATH_TO_SECTION[location.pathname] || 'overview';
+  const [section, setSection] = useState<AdminSection>(resolvedSection);
+
+  useEffect(() => {
+    const next = PATH_TO_SECTION[location.pathname];
+    if (next && next !== section) {
+      setSection(next);
+    }
+  }, [location.pathname]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -245,6 +302,7 @@ export const AdminPortalPage: React.FC = () => {
 
   const selectSection = (id: AdminSection) => {
     setSection(id);
+    navigate(SECTION_TO_PATH[id] || '/admin/dashboard');
     setMobileMenuOpen(false);
     setSearchResults(null);
   };
@@ -375,7 +433,7 @@ export const AdminPortalPage: React.FC = () => {
             type="button"
             onClick={() => {
               logout();
-              navigate('/login');
+              navigate('/admin/login');
             }}
             className="min-h-10 px-3.5 py-2 rounded-xl bg-[#7A1E1E] hover:bg-[#932626] text-xs sm:text-sm font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
           >
@@ -439,9 +497,23 @@ export const AdminPortalPage: React.FC = () => {
           {section === 'overview' && <AdminExecutiveModule />}
           {section === 'users' && <AdminUsersModule />}
           {section === 'patients' && <AdminPatientsModule />}
-          {section === 'professionals' && <AdminProfessionalsModule />}
+          {section === 'doctors' && (
+            <AdminProfessionalsModule
+              roleFilter="healthcare_professional"
+              heading="Doctor Verification & Management"
+              subtitle="Review registered doctors, verify medical licenses, and approve or suspend accounts."
+            />
+          )}
+          {section === 'asha_workers' && (
+            <AdminProfessionalsModule
+              roleFilter="healthcare_worker"
+              heading="ASHA Worker Verification & Monitoring"
+              subtitle="Review community ASHA worker profiles, verify credentials, and monitor account status."
+            />
+          )}
           {section === 'ai' && <AdminAiControlModule />}
           {section === 'voice' && <AdminVoiceModule />}
+          {section === 'system_health' && <AdminSystemHealthModule />}
           {section === 'otp_security' && <AdminOtpSecurityModule />}
           {section === 'database' && <AdminDatabaseBackupModule />}
           {section === 'content' && <AdminContentModule />}

@@ -129,6 +129,18 @@ def get_executive_overview(
         or 0
     )
     healthcare_workers = db.query(func.count(User.id)).filter(User.role == UserRole.HEALTHCARE_WORKER.value).scalar() or 0
+    administrators = db.query(func.count(User.id)).filter(User.role.in_(list(ADMIN_PORTAL_ROLES))).scalar() or 0
+    recent_reg_rows = db.query(User).order_by(User.created_at.desc(), User.id.desc()).limit(8).all()
+    recent_registrations = [
+        {
+            "id": u.id,
+            "email_masked": _mask_email(u.email),
+            "role": u.role,
+            "account_status": u.account_status,
+            "created_at": u.created_at,
+        }
+        for u in recent_reg_rows
+    ]
 
     dau = (
         db.query(func.count(func.distinct(UserSession.user_id)))
@@ -237,10 +249,12 @@ def get_executive_overview(
             "patients": int(patient_accounts),
             "professionals": int(professional_accounts),
             "healthcare_workers": int(healthcare_workers),
+            "administrators": int(administrators),
             "dau": int(dau),
             "wau": int(wau),
             "mau": int(mau),
         },
+        "recent_registrations": recent_registrations,
         "ai": {
             "total_requests": total_ai_requests,
             "telemetry_recorded_calls": int(ai_event_total),
@@ -634,6 +648,51 @@ def admin_revoke_user_sessions(
     return {"user_id": target.id, "revoked_count": count}
 
 
+@router.delete("/users/{user_id}")
+def admin_delete_user(
+    user_id: int,
+    request: Request,
+    reason: str = Query(..., min_length=5, max_length=300),
+    current_user: User = Depends(RequirePermission("users:manage")),
+    db: Session = Depends(get_db),
+):
+    if current_user.role not in (UserRole.SUPER_ADMIN.value, UserRole.ADMIN.value):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Super Admin may delete user accounts.",
+        )
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if target.id == current_user.id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete your own administrator account.")
+    if target.role in (UserRole.SUPER_ADMIN.value, UserRole.ADMIN.value):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Protected Super Admin accounts cannot be deleted via API.",
+        )
+
+    target_role = target.role
+    target_masked = _mask_email(target.email)
+    db.delete(target)
+    db.commit()
+
+    record_audit_event(
+        db,
+        actor_user_id=current_user.id,
+        actor_role=current_user.role,
+        action="USER_DELETED",
+        category="admin",
+        resource_type="user",
+        resource_id=str(user_id),
+        reason=reason.strip(),
+        details=f"Deleted user #{user_id} ({target_masked}, role={target_role})",
+        ip_address=request.client.host if request.client else None,
+        request_id=getattr(request.state, "request_id", None),
+    )
+    return {"deleted": True, "user_id": user_id}
+
+
 # =========================================================================
 # 3. Masked Patient Management & Audited Break-Glass Sensitive View
 # =========================================================================
@@ -810,6 +869,7 @@ def admin_break_glass_sensitive_patient_view(
 @router.get("/professionals")
 def admin_list_professionals(
     status_filter: Optional[str] = Query(None),
+    role: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     current_user: User = Depends(RequirePermission("professionals:verify")),
     db: Session = Depends(get_db),
@@ -830,6 +890,9 @@ def admin_list_professionals(
     results = []
     for wp in profiles:
         u = wp.user
+        effective_role = u.role if u else UserRole.HEALTHCARE_WORKER.value
+        if role and effective_role != role:
+            continue
         latest_review = (
             db.query(ProfessionalVerificationReview)
             .filter(ProfessionalVerificationReview.worker_profile_id == wp.id)

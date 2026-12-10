@@ -262,7 +262,15 @@ export const AdminPatientsModule: React.FC = () => {
   );
 };
 
-export const AdminProfessionalsModule: React.FC = () => {
+export const AdminProfessionalsModule: React.FC<{
+  roleFilter?: 'healthcare_professional' | 'healthcare_worker';
+  heading?: string;
+  subtitle?: string;
+}> = ({
+  roleFilter,
+  heading = 'Healthcare Professional Credential Verification',
+  subtitle = 'Review registrations, verify license details, and approve or suspend clinicians and ASHA staff.',
+}) => {
   const [rows, setRows] = useState<any[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
@@ -273,7 +281,10 @@ export const AdminProfessionalsModule: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const res = await api.adminListProfessionals({ status_filter: statusFilter || undefined });
+      const res = await api.adminListProfessionals({
+        status_filter: statusFilter || undefined,
+        role: roleFilter,
+      });
       setRows(res || []);
     } catch (err: any) {
       setError(err?.message || 'Unable to load healthcare professionals.');
@@ -284,7 +295,7 @@ export const AdminProfessionalsModule: React.FC = () => {
 
   useEffect(() => {
     load();
-  }, [statusFilter]);
+  }, [statusFilter, roleFilter]);
 
   const handleReview = async (workerProfileId: number, decision: 'approved' | 'rejected' | 'suspended') => {
     const notes = window.prompt(`Enter credential verification notes for decision '${decision}':`);
@@ -310,8 +321,8 @@ export const AdminProfessionalsModule: React.FC = () => {
         <div className="flex items-center gap-2.5">
           <Stethoscope className="w-5 h-5 text-[#004526]" />
           <div>
-            <h2 className="text-xl font-heading font-bold text-[#18201B]">Healthcare Professional Credential Verification</h2>
-            <p className="text-xs text-[#47524B]">Review registrations, verify license details, and approve or suspend clinicians and ASHA staff.</p>
+            <h2 className="text-xl font-heading font-bold text-[#18201B]">{heading}</h2>
+            <p className="text-xs text-[#47524B]">{subtitle}</p>
           </div>
         </div>
         <select

@@ -94,12 +94,12 @@ export const AdminExecutiveModule: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white border border-[#C0C9BF] rounded-2xl p-5 space-y-1.5">
           <div className="flex items-center justify-between text-xs font-bold uppercase text-[#47524B]">
-            <span>Registered Users</span>
+            <span>Registered Accounts</span>
             <Users className="w-4 h-4 text-[#004526]" />
           </div>
           <div className="text-3xl font-heading font-bold text-[#18201B]">{data.users.total}</div>
           <p className="text-xs text-[#47524B]">
-            {data.users.active} active • {data.users.new_registrations} new ({days}d) • {data.users.suspended_or_inactive} suspended
+            {data.users.active} active • {data.users.suspended_or_inactive} inactive • {data.users.new_registrations} new ({days}d)
           </p>
         </div>
 
@@ -205,8 +205,10 @@ export const AdminExecutiveModule: React.FC = () => {
               <span className="font-semibold">{data.otp.challenges_issued} ({data.otp.sms_failed} failed)</span>
             </div>
             <div className="flex items-center justify-between py-1.5">
-              <span className="text-[#47524B]">Clinicians / Workers</span>
-              <span className="font-semibold">{data.users.professionals} / {data.users.healthcare_workers}</span>
+              <span className="text-[#47524B]">Patients / Doctors / ASHA / Admins</span>
+              <span className="font-semibold">
+                {data.users.patients} / {data.users.professionals} / {data.users.healthcare_workers} / {data.users.administrators ?? 0}
+              </span>
             </div>
             {piStats && (
               <div className="pt-2 mt-1 border-t border-[#E6ECE5] text-xs text-[#47524B] space-y-1">
@@ -218,6 +220,43 @@ export const AdminExecutiveModule: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Recent Registrations */}
+      {Array.isArray(data.recent_registrations) && (
+        <div className="bg-white border border-[#C0C9BF] rounded-2xl p-5 space-y-3">
+          <h3 className="text-base font-heading font-bold text-[#18201B]">Recent Registrations</h3>
+          {data.recent_registrations.length === 0 ? (
+            <p className="text-sm text-[#47524B]">No recent registrations recorded.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs sm:text-sm">
+                <thead className="bg-[#F8FAF4] border-b border-[#C0C9BF] text-xs uppercase text-[#47524B]">
+                  <tr>
+                    <th className="px-3 py-2">User ID</th>
+                    <th className="px-3 py-2">Account</th>
+                    <th className="px-3 py-2">Role</th>
+                    <th className="px-3 py-2">Status</th>
+                    <th className="px-3 py-2">Registered</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E6ECE5]">
+                  {data.recent_registrations.map((r: any) => (
+                    <tr key={r.id}>
+                      <td className="px-3 py-2 font-mono text-xs">#{r.id}</td>
+                      <td className="px-3 py-2 font-mono text-xs text-[#18201B]">{r.email_masked}</td>
+                      <td className="px-3 py-2 text-xs font-semibold">{r.role}</td>
+                      <td className="px-3 py-2 text-xs">{r.account_status}</td>
+                      <td className="px-3 py-2 text-xs text-[#47524B]">
+                        {r.created_at ? new Date(r.created_at).toLocaleString() : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

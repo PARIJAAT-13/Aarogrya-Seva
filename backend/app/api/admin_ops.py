@@ -44,6 +44,7 @@ from app.models.user import User
 from app.models.voice import VoiceSession
 from app.models.worker import HealthcareWorkerProfile
 from app.services.audit_service import record_audit_event, verify_audit_chain
+from app.services.gemini_live_service import GeminiLiveService
 from app.services.mfa_service import encrypt_totp_secret
 from app.services.openai_service import OpenAIService
 from app.services.storage_service import get_storage_status
@@ -200,6 +201,22 @@ def admin_ai_overview(
         .all()
     )
 
+    gemini_sessions_total = db.query(func.count(VoiceSession.id)).filter(VoiceSession.provider == "gemini_live").scalar() or 0
+    gemini_active = db.query(func.count(VoiceSession.id)).filter(VoiceSession.provider == "gemini_live", VoiceSession.status == "active").scalar() or 0
+    gemini_failed = db.query(func.count(VoiceSession.id)).filter(VoiceSession.provider == "gemini_live", VoiceSession.status == "failed").scalar() or 0
+    gemini_last_ok = (
+        db.query(VoiceSession.created_at)
+        .filter(VoiceSession.provider == "gemini_live", VoiceSession.status.in_(["active", "ended"]))
+        .order_by(VoiceSession.id.desc())
+        .first()
+    )
+    rate_limit_errors = (
+        db.query(func.count(AiUsageEvent.id))
+        .filter(AiUsageEvent.status == "failed", AiUsageEvent.error_code.ilike("%rate%"))
+        .scalar()
+        or 0
+    )
+
     return {
         "provider": "openai",
         "provider_health": "configured" if key_configured else "unconfigured_fallback",
@@ -233,6 +250,17 @@ def admin_ai_overview(
             {"id": e.id, "model": e.model, "error_code": e.error_code, "created_at": e.created_at}
             for e in recent_errors
         ],
+        "gemini_live": {
+            "enabled": GeminiLiveService.is_enabled(),
+            "configured": GeminiLiveService.is_configured(),
+            "model": GeminiLiveService.get_model(),
+            "sessions_total": int(gemini_sessions_total),
+            "active_sessions": int(gemini_active),
+            "failed_sessions": int(gemini_failed),
+            "rate_limit_errors": int(rate_limit_errors),
+            "last_successful_connection": gemini_last_ok[0] if gemini_last_ok else None,
+            "zero_cost_mode": True,
+        },
     }
 
 
@@ -1052,3 +1080,99 @@ def admin_export_audit_logs_csv(
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="aarogyaseva_audit_logs.csv"'},
     )
+
+
+@router.get("/system-health")
+def admin_system_health(
+    current_user: User = Depends(RequirePermission("analytics:read")),
+    db: Session = Depends(get_db),
+):
+    """Real-time system & service health telemetry without exposing secrets."""
+    now = datetime.now(timezone.utc)
+    day_ago = now - timedelta(days=1)
+
+    db_ok = True
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        db_ok = False
+
+    api_total_24h = db.query(func.count(ApiRequestMetric.id)).filter(ApiRequestMetric.created_at >= day_ago).scalar() or 0
+    api_err_24h = db.query(func.count(ApiRequestMetric.id)).filter(ApiRequestMetric.created_at >= day_ago, ApiRequestMetric.status_code >= 400).scalar() or 0
+    api_5xx_24h = db.query(func.count(ApiRequestMetric.id)).filter(ApiRequestMetric.created_at >= day_ago, ApiRequestMetric.status_code >= 500).scalar() or 0
+    avg_latency_24h = db.query(func.avg(ApiRequestMetric.latency_ms)).filter(ApiRequestMetric.created_at >= day_ago).scalar() or 0.0
+
+    active_sessions = db.query(func.count(UserSession.id)).filter(UserSession.is_active.is_(True)).scalar() or 0
+    mfa_enabled_users = db.query(func.count(User.id)).filter(User.mfa_enabled.is_(True)).scalar() or 0
+    failed_logins_24h = (
+        db.query(func.count(AuditEvent.id))
+        .filter(AuditEvent.created_at >= day_ago, AuditEvent.outcome == "denied", AuditEvent.category == "auth")
+        .scalar()
+        or 0
+    )
+
+    storage_name, storage_ok, storage_summary = get_storage_status()
+    voice_flag = db.query(FeatureFlag).filter(FeatureFlag.key == "voice_assistant").first()
+    voice_enabled = bool(voice_flag.enabled) if voice_flag else True
+    voice_active = db.query(func.count(VoiceSession.id)).filter(VoiceSession.status == "active").scalar() or 0
+    voice_failed = db.query(func.count(VoiceSession.id)).filter(VoiceSession.status == "failed").scalar() or 0
+
+    sms_provider = (getattr(settings, "SMS_PROVIDER", "disabled") or "disabled").strip().lower()
+    sms_failed_24h = db.query(func.count(SmsDeliveryLog.id)).filter(SmsDeliveryLog.created_at >= day_ago, SmsDeliveryLog.status == "failed").scalar() or 0
+    email_configured = bool(getattr(settings, "SMTP_HOST", "") or getattr(settings, "RESEND_API_KEY", ""))
+
+    recent_ai_errors = (
+        db.query(AiUsageEvent)
+        .filter(AiUsageEvent.status == "failed")
+        .order_by(AiUsageEvent.id.desc())
+        .limit(5)
+        .all()
+    )
+
+    return {
+        "checked_at": now,
+        "backend_api": {
+            "status": "healthy" if db_ok else "degraded",
+            "requests_24h": int(api_total_24h),
+            "errors_24h": int(api_err_24h),
+            "server_errors_24h": int(api_5xx_24h),
+            "avg_latency_ms": round(float(avg_latency_24h), 2),
+        },
+        "database": {
+            "status": "connected" if db_ok else "error",
+            "dialect": engine.dialect.name,
+        },
+        "authentication": {
+            "status": "healthy",
+            "active_sessions": int(active_sessions),
+            "mfa_enabled_accounts": int(mfa_enabled_users),
+            "failed_logins_24h": int(failed_logins_24h),
+        },
+        "gemini_ai": {
+            "enabled": GeminiLiveService.is_enabled(),
+            "configured": GeminiLiveService.is_configured(),
+            "model": GeminiLiveService.get_model(),
+            "zero_cost_mode": True,
+        },
+        "voice_assistant": {
+            "enabled": voice_enabled,
+            "provider": getattr(settings, "VOICE_PROVIDER", "gemini_live"),
+            "active_sessions": int(voice_active),
+            "failed_sessions": int(voice_failed),
+        },
+        "storage": {
+            "backend": storage_name,
+            "configured": storage_ok,
+            "summary": storage_summary,
+        },
+        "otp_email": {
+            "sms_provider": sms_provider,
+            "sms_configured": sms_provider not in ("", "disabled"),
+            "email_configured": email_configured,
+            "sms_failures_24h": int(sms_failed_24h),
+        },
+        "error_summaries": [
+            {"id": e.id, "feature": e.feature_type, "model": e.model, "error_code": e.error_code, "created_at": e.created_at}
+            for e in recent_ai_errors
+        ],
+    }

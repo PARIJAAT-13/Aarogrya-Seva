@@ -21,6 +21,8 @@ import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { UsersManagementPage } from './pages/UsersManagementPage';
 import { LoginPage } from './pages/LoginPage';
+import { AdminLoginPage } from './pages/AdminLoginPage';
+import { AccessDeniedPage } from './pages/AccessDeniedPage';
 
 // Core Health Assistant Pages
 import { AIAssistantOverviewPage } from './pages/ai/AIAssistantOverviewPage';
@@ -536,28 +538,42 @@ const PortalRouter: React.FC = () => {
   }
 
   if (!user) {
-    return <LoginPage />;
+    return (
+      <Routes>
+        <Route path="/admin/login" element={<AdminLoginPage />} />
+        <Route path="/admin/*" element={<Navigate to="/admin/login" replace />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="*" element={<LoginPage />} />
+      </Routes>
+    );
   }
+
+  const defaultPortalHome = canAccessAdminPortal
+    ? '/admin/dashboard'
+    : canAccessProfessionalPortal
+      ? '/professional'
+      : canAccessWorkerPortal
+        ? '/worker'
+        : '/patient/dashboard';
 
   return (
     <Routes>
       <Route
-        path="/admin/*"
-        element={
-          canAccessAdminPortal ? (
-            <AdminPortalPage />
-          ) : (
-            <Navigate to="/patient/dashboard" replace />
-          )
-        }
+        path="/admin/login"
+        element={<Navigate to={canAccessAdminPortal ? '/admin/dashboard' : '/access-denied'} replace />}
       />
+      <Route
+        path="/admin/*"
+        element={canAccessAdminPortal ? <AdminPortalPage /> : <AccessDeniedPage />}
+      />
+      <Route path="/access-denied" element={<AccessDeniedPage />} />
       <Route
         path="/professional/*"
         element={
           canAccessProfessionalPortal ? (
             <ProfessionalPortalPage />
           ) : (
-            <Navigate to="/patient/dashboard" replace />
+            <AccessDeniedPage />
           )
         }
       />
@@ -567,15 +583,15 @@ const PortalRouter: React.FC = () => {
           canAccessWorkerPortal ? (
             <WorkerPortalPage />
           ) : (
-            <Navigate to="/patient/dashboard" replace />
+            <AccessDeniedPage />
           )
         }
       />
-      <Route path="/login" element={<Navigate to={canAccessAdminPortal ? '/admin' : '/patient/dashboard'} replace />} />
+      <Route path="/login" element={<Navigate to={defaultPortalHome} replace />} />
       <Route path="/patient/:tab" element={<MainLayout />} />
       <Route path="/patient" element={<Navigate to="/patient/dashboard" replace />} />
-      <Route path="/" element={<Navigate to="/patient/dashboard" replace />} />
-      <Route path="*" element={<Navigate to="/patient/dashboard" replace />} />
+      <Route path="/" element={<Navigate to={defaultPortalHome} replace />} />
+      <Route path="*" element={<Navigate to={defaultPortalHome} replace />} />
     </Routes>
   );
 };

@@ -69,10 +69,10 @@ def test_phase5_voice_capabilities_and_preferences_validation():
         caps = client.get("/api/v1/voice/capabilities", headers=hdr)
         assert caps.status_code == 200, caps.text
         body = caps.json()
-        assert body["provider"] == "openai"
+        assert body["provider"] in ("gemini_live", "openai")
         assert "gpt-realtime-2.1" in body["supported_realtime_models"]
         assert len(body["languages"]) == 8
-        assert any(v["id"] == "coral" for v in body["voices"])
+        assert any(v["id"] in ("Aoede", "coral") for v in body["voices"])
 
         # Valid preference update
         upd = client.put(

@@ -497,6 +497,8 @@ export const api = {
     request<any>(`/v1/admin/users/${userId}/role`, { method: 'PATCH', body: JSON.stringify(data) }),
   adminRevokeUserSessions: (userId: number) =>
     request<any>(`/v1/admin/users/${userId}/sessions/revoke`, { method: 'POST' }),
+  adminDeleteUser: (userId: number, reason: string) =>
+    request<any>(`/v1/admin/users/${userId}?reason=${encodeURIComponent(reason)}`, { method: 'DELETE' }),
 
   adminListPatients: (params: { search?: string; page?: number; page_size?: number } = {}) => {
     const q = new URLSearchParams();
@@ -509,9 +511,10 @@ export const api = {
   adminSensitivePatientView: (patientId: number, data: { reason: string; confirm_password?: string }) =>
     request<any>(`/v1/admin/patients/${patientId}/sensitive-view`, { method: 'POST', body: JSON.stringify(data) }),
 
-  adminListProfessionals: (params: { status_filter?: string; search?: string } = {}) => {
+  adminListProfessionals: (params: { status_filter?: string; role?: string; search?: string } = {}) => {
     const q = new URLSearchParams();
     if (params.status_filter) q.append('status_filter', params.status_filter);
+    if (params.role) q.append('role', params.role);
     if (params.search) q.append('search', params.search);
     return request<any>(`/v1/admin/professionals?${q.toString()}`);
   },
@@ -519,6 +522,7 @@ export const api = {
     request<any>(`/v1/admin/professionals/${workerProfileId}/review`, { method: 'POST', body: JSON.stringify(data) }),
 
   adminAiOverview: () => request<any>('/v1/admin/ai/overview'),
+  adminSystemHealth: () => request<any>('/v1/admin/system-health'),
   adminUpdateAiConfig: (data: any) =>
     request<any>('/v1/admin/ai/config', { method: 'PUT', body: JSON.stringify(data) }),
 

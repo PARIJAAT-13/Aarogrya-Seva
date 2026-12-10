@@ -3,12 +3,14 @@ Phase 5 Real-Time Voice AI, Ephemeral WebRTC Session Broker, Server-Side Tools &
 Prefix: /voice (mounted under /api/voice and /api/v1/voice).
 """
 
+import asyncio
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect, status
+from google.genai import types
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -16,15 +18,17 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.dependencies import get_current_user
 from app.core.rate_limit import enforce_ai_rate_limit
-from app.database.session import get_db
+from app.core.security import decode_access_token
+from app.database.session import SessionLocal, get_db
 from app.models.admin_ops import AiUsageEvent
-from app.models.enterprise import FeatureFlag, SystemSetting
+from app.models.enterprise import FeatureFlag, SystemSetting, UserSession
 from app.models.milestone3 import FamilyMember, MedicationReminder, SevakConversation, SevakMessage
 from app.models.patient import PatientProfile
 from app.models.patient_intelligence import PatientAllergyRecord, StructuredLabReport
 from app.models.user import User, UserRole
 from app.models.voice import VoicePreference, VoiceSession
 from app.services.audit_service import log_activity, record_audit_event
+from app.services.gemini_live_service import GEMINI_LIVE_VOICES, GeminiLiveService
 from app.services.openai_service import OpenAIService
 from app.services.voice_service import (
     LANGUAGE_VOICE_PROFILES,
@@ -198,7 +202,12 @@ def get_voice_capabilities(
 
     return {
         "feature_enabled": flag_enabled,
-        "provider": "openai",
+        "provider": "gemini_live",
+        "active_live_provider": "gemini_live",
+        "gemini_live_enabled": GeminiLiveService.is_enabled(),
+        "gemini_configured": GeminiLiveService.is_configured(),
+        "gemini_model": GeminiLiveService.get_model(),
+        "gemini_voices": GEMINI_LIVE_VOICES,
         "openai_configured": OpenAIService.is_configured(),
         "realtime_model": realtime_model,
         "live_stt_model": live_stt_model,
@@ -208,7 +217,7 @@ def get_voice_capabilities(
         "max_session_seconds": max_duration,
         "daily_sessions_used": int(sessions_used),
         "daily_sessions_cap": sessions_cap,
-        "voices": SUPPORTED_VOICES,
+        "voices": GEMINI_LIVE_VOICES if GeminiLiveService.is_enabled() else SUPPORTED_VOICES,
         "languages": LANGUAGE_VOICE_PROFILES,
         "preferences": {
             "preferred_voice": pref.preferred_voice,
@@ -217,6 +226,7 @@ def get_voice_capabilities(
             "save_conversation_history": pref.save_conversation_history,
             "allow_personal_context": pref.allow_personal_context,
         },
+        "privacy_notice": "Personal health records and identifiable patient data are never sent to free-tier Gemini Live sessions.",
         "safety_notice": "Sevak is an AI health information companion, not a doctor. Audio streams are not retained after sessions end.",
     }
 
@@ -228,7 +238,7 @@ def update_voice_preferences(
     db: Session = Depends(get_db),
 ):
     pref = _get_or_create_prefs(db, current_user.id)
-    valid_voice_ids = {v["id"] for v in SUPPORTED_VOICES}
+    valid_voice_ids = {v["id"] for v in SUPPORTED_VOICES} | {v["id"] for v in GEMINI_LIVE_VOICES}
     if payload.preferred_voice is not None:
         if payload.preferred_voice not in valid_voice_ids:
             raise HTTPException(status_code=400, detail="Unsupported voice selection.")
@@ -556,3 +566,188 @@ async def transcribe_neural_stt(
     )
     log_activity(db, current_user.id, "VOICE_STT", "voice", None, f"Transcribed audio clip in {language}")
     return {"text": transcript, "language": language}
+
+
+# =========================================================================
+# 5. Gemini Live Bidirectional Audio WebSocket Proxy (Free Tier)
+# =========================================================================
+@router.websocket("/live/ws")
+async def gemini_live_websocket(websocket: WebSocket):
+    token = (websocket.query_params.get("token") or "").strip()
+    language = (websocket.query_params.get("language") or "English").strip()
+    voice_name = (websocket.query_params.get("voice") or getattr(settings, "GEMINI_DEFAULT_VOICE", "Aoede") or "Aoede").strip()
+
+    payload = decode_access_token(token) if token else None
+    if not payload or not payload.get("sub"):
+        await websocket.close(code=4401)
+        return
+
+    db = SessionLocal()
+    sess: Optional[VoiceSession] = None
+    ws_accepted = False
+    started_at = datetime.now(timezone.utc)
+    try:
+        user = db.query(User).filter(User.id == int(payload["sub"])).first()
+        if not user or not user.is_active or (getattr(user, "account_status", "active") or "active") != "active":
+            await websocket.close(code=4401)
+            return
+
+        if payload.get("tv") is not None and int(payload["tv"]) != int(getattr(user, "token_version", 1) or 1):
+            await websocket.close(code=4401)
+            return
+        if payload.get("sid"):
+            usess = db.query(UserSession).filter(UserSession.session_uuid == payload["sid"], UserSession.user_id == user.id).first()
+            if not usess or not usess.is_active:
+                await websocket.close(code=4401)
+                return
+
+        voice_flag = db.query(FeatureFlag).filter(FeatureFlag.key == "voice_assistant").first()
+        if (voice_flag and not voice_flag.enabled) or not GeminiLiveService.is_enabled():
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "message": "Gemini Live voice is currently disabled by administrators."})
+            await websocket.close(code=1013)
+            return
+
+        if not GeminiLiveService.is_configured():
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "message": "GEMINI_API_KEY is not configured on the backend."})
+            await websocket.close(code=1011)
+            return
+
+        day_start = started_at - timedelta(days=1)
+        daily_cap = int(_read_setting(db, "voice.daily_sessions_per_user", str(getattr(settings, "VOICE_DAILY_SESSIONS_PER_USER", 20))) or 20)
+        used_24h = db.query(func.count(VoiceSession.id)).filter(VoiceSession.user_id == user.id, VoiceSession.created_at >= day_start).scalar() or 0
+        if used_24h >= daily_cap:
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "message": "Daily voice session limit reached. Text chat remains available."})
+            await websocket.close(code=1008)
+            return
+
+        max_duration = int(_read_setting(db, "voice.max_session_seconds", str(getattr(settings, "VOICE_SESSION_MAX_SECONDS", 600))) or 600)
+        model_id = GeminiLiveService.get_model()
+        session_uuid = uuid.uuid4().hex
+        sess = VoiceSession(
+            session_uuid=session_uuid,
+            user_id=user.id,
+            provider="gemini_live",
+            model=model_id,
+            voice=voice_name,
+            language=language,
+            mode="gemini_live_ws",
+            status="active",
+            include_personal_context=False,  # Strict privacy: never transmit PHI to free-tier Gemini
+            save_transcript=False,
+            max_duration_seconds=max_duration,
+        )
+        db.add(sess)
+        db.commit()
+        db.refresh(sess)
+
+        await websocket.accept()
+        ws_accepted = True
+        await websocket.send_json({
+            "type": "session_started",
+            "session_uuid": session_uuid,
+            "provider": "gemini_live",
+            "model": model_id,
+            "voice": voice_name,
+            "language": language,
+            "max_duration_seconds": max_duration,
+        })
+
+        client = GeminiLiveService.create_client()
+        config = GeminiLiveService.build_config(language=language, voice_name=voice_name)
+
+        async with client.aio.live.connect(model=model_id, config=config) as live_session:
+            await websocket.send_json({"type": "status", "status": "listening"})
+
+            async def _browser_to_gemini() -> None:
+                while True:
+                    msg = await websocket.receive()
+                    if msg.get("type") == "websocket.disconnect":
+                        break
+                    if msg.get("bytes"):
+                        await live_session.send_realtime_input(
+                            audio=types.Blob(data=msg["bytes"], mime_type="audio/pcm;rate=16000")
+                        )
+                    elif msg.get("text"):
+                        try:
+                            ctrl = json.loads(msg["text"])
+                        except Exception:
+                            ctrl = {"type": "text", "text": msg["text"]}
+                        ctype = ctrl.get("type")
+                        if ctype == "end":
+                            break
+                        if ctype == "audio_end":
+                            await live_session.send_realtime_input(audio_stream_end=True)
+                        elif ctype == "text" and str(ctrl.get("text") or "").strip():
+                            await live_session.send_realtime_input(text=str(ctrl["text"]).strip())
+
+            async def _gemini_to_browser() -> None:
+                async for server_msg in live_session.receive():
+                    sc = getattr(server_msg, "server_content", None)
+                    if not sc:
+                        continue
+                    if getattr(sc, "interrupted", False):
+                        await websocket.send_json({"type": "interrupted"})
+                    in_tr = getattr(sc, "input_transcription", None)
+                    if in_tr and getattr(in_tr, "text", None):
+                        await websocket.send_json({"type": "transcript", "sender": "user", "text": in_tr.text})
+                    out_tr = getattr(sc, "output_transcription", None)
+                    if out_tr and getattr(out_tr, "text", None):
+                        await websocket.send_json({"type": "transcript", "sender": "sevak", "text": out_tr.text})
+                    mt = getattr(sc, "model_turn", None)
+                    if mt and getattr(mt, "parts", None):
+                        for part in mt.parts:
+                            inline = getattr(part, "inline_data", None)
+                            if inline and getattr(inline, "data", None):
+                                await websocket.send_bytes(inline.data)
+                    if getattr(sc, "turn_complete", False):
+                        await websocket.send_json({"type": "turn_complete"})
+
+            t_up = asyncio.create_task(_browser_to_gemini())
+            t_down = asyncio.create_task(_gemini_to_browser())
+            try:
+                done, pending = await asyncio.wait(
+                    {t_up, t_down},
+                    timeout=float(max_duration),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for p in pending:
+                    p.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                if not done:
+                    await websocket.send_json({"type": "error", "message": "Voice session reached maximum safe duration."})
+                for d in done:
+                    exc = d.exception()
+                    if exc is not None and not isinstance(exc, WebSocketDisconnect):
+                        raise exc
+            finally:
+                for t in (t_up, t_down):
+                    if not t.done():
+                        t.cancel()
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        if sess is not None:
+            sess.status = "failed"
+            sess.failure_category = type(exc).__name__
+        try:
+            if not ws_accepted:
+                await websocket.accept()
+            await websocket.send_json({"type": "error", "message": f"Gemini Live connection error ({type(exc).__name__})."})
+            await websocket.close(code=1011)
+        except Exception:
+            pass
+    finally:
+        if sess is not None:
+            if sess.status == "active":
+                sess.status = "ended"
+            sess.ended_at = datetime.now(timezone.utc)
+            sess.duration_seconds = min(
+                sess.max_duration_seconds,
+                max(0, int((sess.ended_at - started_at).total_seconds())),
+            )
+            db.commit()
+        db.close()

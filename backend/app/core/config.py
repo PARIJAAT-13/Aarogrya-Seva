@@ -91,8 +91,12 @@ class Settings(BaseSettings):
     AI_DAILY_LIMIT_PER_USER: int = 200
     AI_MONTHLY_BUDGET_USD: float = 100.0
 
-    # Phase 5: Real-Time Conversational Voice AI (OpenAI Realtime GA & Audio)
-    VOICE_PROVIDER: str = "openai"
+    # Phase 5: Real-Time Conversational Voice AI (Gemini Live Primary + OpenAI Isolated)
+    VOICE_PROVIDER: str = "gemini_live"
+    GEMINI_API_KEY: str = ""
+    GEMINI_LIVE_MODEL: str = "gemini-2.5-flash-native-audio-preview-12-2025"
+    GEMINI_LIVE_ENABLED: bool = True
+    GEMINI_DEFAULT_VOICE: str = "Aoede"
     OPENAI_REALTIME_MODEL: str = "gpt-realtime-2.1"
     OPENAI_LIVE_STT_MODEL: str = "gpt-live-transcribe"
     OPENAI_TTS_MODEL: str = "tts-1"

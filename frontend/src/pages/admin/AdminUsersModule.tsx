@@ -122,6 +122,22 @@ export const AdminUsersModule: React.FC = () => {
     }
   };
 
+  const handleDeleteUser = async (userId: number, email: string) => {
+    const reason = window.prompt(`Enter reason to permanently delete user ${email} (min 5 chars):`);
+    if (!reason || reason.trim().length < 5) return;
+    if (!window.confirm(`Permanently delete ${email}? This cannot be undone.`)) return;
+    setError('');
+    setFeedback('');
+    try {
+      await api.adminDeleteUser(userId, reason.trim());
+      setFeedback(`Deleted user #${userId}.`);
+      if (selectedUser?.id === userId) setSelectedUser(null);
+      await loadUsers(page);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to delete user.');
+    }
+  };
+
   const totalPages = Math.max(1, Math.ceil(total / 15));
 
   return (
@@ -276,6 +292,15 @@ export const AdminUsersModule: React.FC = () => {
                             className="min-h-9 px-2.5 py-1 rounded-lg bg-[#EAF3E9] text-[#09522F] text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
                           >
                             <UserCheck className="w-3.5 h-3.5" /> Activate
+                          </button>
+                        )}
+                        {u.role !== 'super_admin' && u.role !== 'admin' && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteUser(u.id, u.email)}
+                            className="min-h-9 px-2.5 py-1 rounded-lg border border-[#BA1A1A]/40 text-[#BA1A1A] hover:bg-[#FFDAD6] text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                          >
+                            Delete
                           </button>
                         )}
                       </td>

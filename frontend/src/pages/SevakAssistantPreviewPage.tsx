@@ -30,6 +30,7 @@ import {
 } from '../utils/notifications';
 import { SpeakButton } from '../components/SpeakGuide';
 import { SevakRealtimeVoiceClient, RealtimeVoiceStatus } from '../utils/realtimeVoice';
+import { SevakGeminiLiveClient } from '../utils/geminiLiveVoice';
 
 interface SevakAssistantPreviewPageProps {
   onNavigateTab: (tab: string) => void;
@@ -117,7 +118,7 @@ export const SevakAssistantPreviewPage: React.FC<SevakAssistantPreviewPageProps>
   // Phase 5 Real-Time Voice & Neural Speech State
   const [interactionMode, setInteractionMode] = useState<'voice' | 'text'>('text');
   const [voiceCaps, setVoiceCaps] = useState<any | null>(null);
-  const [preferredVoice, setPreferredVoice] = useState('coral');
+  const [preferredVoice, setPreferredVoice] = useState('Aoede');
   const [speakingSpeed, setSpeakingSpeed] = useState(1.0);
   const [allowPersonalContext, setAllowPersonalContext] = useState(false);
   const [saveTranscript, setSaveTranscript] = useState(true);
@@ -128,7 +129,7 @@ export const SevakAssistantPreviewPage: React.FC<SevakAssistantPreviewPageProps>
   const [contextUsedItems, setContextUsedItems] = useState<string[]>([]);
   const [activeToolBanner, setActiveToolBanner] = useState<string | null>(null);
   const [sessionModelInfo, setSessionModelInfo] = useState<string | null>(null);
-  const realtimeClientRef = useRef<SevakRealtimeVoiceClient | null>(null);
+  const realtimeClientRef = useRef<SevakRealtimeVoiceClient | SevakGeminiLiveClient | null>(null);
 
   const [speechSupported] = useState(() => isSpeechRecognitionSupported());
   const [isListening, setIsListening] = useState(false);
@@ -155,7 +156,8 @@ export const SevakAssistantPreviewPage: React.FC<SevakAssistantPreviewPageProps>
         .then((caps) => {
           setVoiceCaps(caps);
           if (caps?.preferences) {
-            setPreferredVoice(caps.preferences.preferred_voice || 'coral');
+            const defaultVoice = caps?.active_live_provider === 'gemini_live' ? 'Aoede' : 'coral';
+            setPreferredVoice(caps.preferences.preferred_voice || defaultVoice);
             setSpeakingSpeed(caps.preferences.speaking_speed || 1.0);
             setAllowPersonalContext(Boolean(caps.preferences.allow_personal_context));
             setSaveTranscript(caps.preferences.save_conversation_history !== false);
@@ -219,43 +221,65 @@ export const SevakAssistantPreviewPage: React.FC<SevakAssistantPreviewPageProps>
     setIsMuted(false);
     setInteractionMode('voice');
 
-    const client = new SevakRealtimeVoiceClient({
-      language: selectedLanguage,
-      voice: preferredVoice,
-      includePersonalContext: allowPersonalContext,
-      saveTranscript,
-      familyMemberId: activeFamilyMember?.id,
-      initialPrompt,
-      onStatusChange: (s) => {
-        setRealtimeStatus(s);
-        if (s === 'ended') {
-          void loadConversations();
-        }
-      },
-      onSessionMeta: (meta) => {
-        setContextUsedItems(meta.contextUsedItems || []);
-        setSessionModelInfo(`${meta.model} • ${meta.voice}`);
-        if (meta.conversationId) {
-          setActiveConversationId(meta.conversationId);
-        }
-      },
-      onToolActivity: (toolName, state) => {
-        if (state === 'running') {
-          setActiveToolBanner(`Accessing authorized health tool: ${toolName.replace(/_/g, ' ')}...`);
-        } else {
-          setActiveToolBanner(null);
-        }
-      },
-      onTranscriptUpdate: (evt) => {
-        setLiveCaptions((prev) => ({
-          ...prev,
-          [evt.id]: { sender: evt.sender, text: evt.text, isFinal: evt.isFinal },
-        }));
-      },
-      onError: (msg) => {
-        setVoiceError(msg);
-      },
-    });
+    const useGemini = (voiceCaps?.active_live_provider || 'gemini_live') === 'gemini_live';
+    const client = useGemini
+      ? new SevakGeminiLiveClient({
+          language: selectedLanguage,
+          voice: preferredVoice,
+          initialPrompt,
+          onStatusChange: (s) => {
+            setRealtimeStatus(s);
+          },
+          onSessionMeta: (meta) => {
+            setSessionModelInfo(`Gemini Live (${meta.model} • ${meta.voice})`);
+          },
+          onTranscriptUpdate: (evt) => {
+            setLiveCaptions((prev) => ({
+              ...prev,
+              [evt.id]: { sender: evt.sender, text: evt.text, isFinal: evt.isFinal },
+            }));
+          },
+          onError: (msg) => {
+            setVoiceError(msg);
+          },
+        })
+      : new SevakRealtimeVoiceClient({
+          language: selectedLanguage,
+          voice: preferredVoice,
+          includePersonalContext: allowPersonalContext,
+          saveTranscript,
+          familyMemberId: activeFamilyMember?.id,
+          initialPrompt,
+          onStatusChange: (s) => {
+            setRealtimeStatus(s);
+            if (s === 'ended') {
+              void loadConversations();
+            }
+          },
+          onSessionMeta: (meta) => {
+            setContextUsedItems(meta.contextUsedItems || []);
+            setSessionModelInfo(`${meta.model} • ${meta.voice}`);
+            if (meta.conversationId) {
+              setActiveConversationId(meta.conversationId);
+            }
+          },
+          onToolActivity: (toolName, state) => {
+            if (state === 'running') {
+              setActiveToolBanner(`Accessing authorized health tool: ${toolName.replace(/_/g, ' ')}...`);
+            } else {
+              setActiveToolBanner(null);
+            }
+          },
+          onTranscriptUpdate: (evt) => {
+            setLiveCaptions((prev) => ({
+              ...prev,
+              [evt.id]: { sender: evt.sender, text: evt.text, isFinal: evt.isFinal },
+            }));
+          },
+          onError: (msg) => {
+            setVoiceError(msg);
+          },
+        });
 
     realtimeClientRef.current = client;
     try {
@@ -570,7 +594,7 @@ export const SevakAssistantPreviewPage: React.FC<SevakAssistantPreviewPageProps>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {token && (
+            {token && voiceCaps?.active_live_provider !== 'gemini_live' && (
               <button
                 type="button"
                 onClick={() =>
@@ -610,10 +634,10 @@ export const SevakAssistantPreviewPage: React.FC<SevakAssistantPreviewPageProps>
                   className="w-full min-h-11 px-3 rounded-xl bg-white border border-[#C0C9BF]"
                 >
                   {(voiceCaps?.voices || [
-                    { id: 'coral', label: 'Coral (Warm & Empathetic)' },
-                    { id: 'sage', label: 'Sage (Calm & Clear)' },
-                    { id: 'marin', label: 'Marin (Gentle & Conversational)' },
-                    { id: 'alloy', label: 'Alloy (Balanced Neutral)' },
+                    { id: 'Aoede', label: 'Aoede (Warm & Calm)' },
+                    { id: 'Kore', label: 'Kore (Gentle & Clear)' },
+                    { id: 'Puck', label: 'Puck (Friendly & Conversational)' },
+                    { id: 'Charon', label: 'Charon (Steady & Reassuring)' },
                   ]).map((v: any) => (
                     <option key={v.id} value={v.id}>{v.label}</option>
                   ))}
@@ -701,8 +725,8 @@ export const SevakAssistantPreviewPage: React.FC<SevakAssistantPreviewPageProps>
               </h2>
               <p className="text-sm text-[#47524B] mt-0.5">
                 {sessionModelInfo
-                  ? `Connected via WebRTC (${sessionModelInfo}) — speak naturally in ${selectedLanguage}.`
-                  : 'Speak naturally with automatic turn-taking, live captions, and instant interruption.'}
+                  ? `Connected via ${sessionModelInfo} — speak naturally in ${selectedLanguage}.`
+                  : 'Speak naturally in English, Hindi, Telugu, Tamil, Kannada, Bengali, Marathi, or Gujarati with instant interruption.'}
               </p>
             </div>
 
@@ -734,7 +758,11 @@ export const SevakAssistantPreviewPage: React.FC<SevakAssistantPreviewPageProps>
             <div className="p-4 rounded-xl bg-[#FFEDE6] border border-[#FDAB84] text-[#542105] text-sm">
               Sign in with your account to connect to live full-duplex voice, or switch to <strong>Text &amp; Read-Aloud</strong> mode anytime.
             </div>
-          ) : voiceCaps && !voiceCaps.openai_configured ? (
+          ) : voiceCaps && voiceCaps.active_live_provider === 'gemini_live' && !voiceCaps.gemini_configured ? (
+            <div className="p-4 rounded-xl bg-[#FFEDE6] border border-[#FDAB84] text-[#542105] text-sm">
+              Gemini Live Voice is not configured on this server yet (`GEMINI_API_KEY` missing). Text Chat and device browser audio remain available below.
+            </div>
+          ) : voiceCaps && voiceCaps.active_live_provider !== 'gemini_live' && !voiceCaps.openai_configured ? (
             <div className="p-4 rounded-xl bg-[#FFEDE6] border border-[#FDAB84] text-[#542105] text-sm">
               Live server Realtime Voice is not configured on this server yet (`OPENAI_API_KEY` missing). You can continue using Text Chat &amp; browser audio below.
             </div>

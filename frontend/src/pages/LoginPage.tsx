@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth, SUPPORTED_LANGUAGES } from '../context/AuthContext';
 import { api } from '../services/api';
 import { COUNTRY_CODES, MfaEnrollmentFlow } from '../components/AuthMfaControls';
@@ -1239,6 +1240,17 @@ export const LoginPage: React.FC = () => {
         )}
           </>
         )}
+      </div>
+
+      {/* Clearly visible Admin Portal entry without exposing privileged actions */}
+      <div className="max-w-md w-full mx-auto mt-5 text-center">
+        <Link
+          to="/admin/login"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-[#C0C9BF] text-sm font-semibold text-[#004526] hover:bg-[#EAF3E9]"
+        >
+          <ShieldCheck className="w-4 h-4" />
+          <span>Admin Portal Sign In</span>
+        </Link>
       </div>
     </div>
   );

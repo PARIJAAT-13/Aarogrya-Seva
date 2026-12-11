@@ -48,7 +48,7 @@ interface AuthContextType {
   toggleSimpleMode: () => Promise<void>;
   toggleHighContrast: () => void;
   completeAuthSession: (res: TokenResponse) => Promise<void>;
-  login: (email: string, password: string) => Promise<void>;
+  login: (identifier: string, password: string, rememberMe?: boolean) => Promise<void>;
   demoLogin: (role: UserRole | 'asha_worker') => Promise<void>;
   registerPatient: (data: any) => Promise<void>;
   registerWorker: (data: any) => Promise<void>;
@@ -244,10 +244,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await Promise.all([refreshFamilyMembers(), refreshCapabilities()]);
   };
 
-  const login = async (email: string, password: string) => {
+  const login = async (identifier: string, password: string, rememberMe = false) => {
     setIsLoading(true);
     try {
-      const res = await api.login({ email, password });
+      const clean = identifier.trim();
+      const res = await api.login({
+        identifier: clean,
+        email: clean.includes('@') ? clean.toLowerCase() : undefined,
+        password,
+        remember_me: rememberMe,
+      });
       await completeAuthSession(res);
     } finally {
       setIsLoading(false);

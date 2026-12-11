@@ -411,8 +411,21 @@ def register_professional_pending_approval(
 
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    clean_email = payload.email.lower().strip()
+    raw_identifier = (payload.identifier or payload.email or "").strip()
+    if not raw_identifier:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials. Please check your email/mobile number and password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    clean_email = raw_identifier.lower()
     user = db.query(User).filter(func.lower(User.email) == clean_email).first()
+    if not user and "@" not in raw_identifier:
+        try:
+            phone_e164 = normalize_e164(raw_identifier, "+91")
+            user = db.query(User).filter(User.phone_number == phone_e164).first()
+        except HTTPException:
+            user = None
     client_ip = request.client.host if request.client else None
 
     if user:
@@ -476,6 +489,17 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         )
 
     log_activity(db, user.id, "LOGIN", "auth", str(user.id), f"Password verified for {user.role}", client_ip)
+    record_audit_event(
+        db,
+        actor_user_id=user.id,
+        actor_role=user.role,
+        action="LOGIN",
+        category="auth",
+        resource_type="user",
+        resource_id=str(user.id),
+        details=f"Authenticated via password (remember_me={bool(payload.remember_me)})",
+        ip_address=client_ip,
+    )
     return _complete_login_or_mfa_challenge(db, user, request, auth_method="password")
 
 

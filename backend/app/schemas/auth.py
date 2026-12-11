@@ -34,8 +34,10 @@ class WorkerRegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: Optional[str] = None
+    identifier: Optional[str] = None
     password: str
+    remember_me: bool = False
 
 
 class UserSummary(BaseModel):

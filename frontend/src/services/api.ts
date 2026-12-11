@@ -499,6 +499,26 @@ export const api = {
     request<any>(`/v1/admin/users/${userId}/sessions/revoke`, { method: 'POST' }),
   adminDeleteUser: (userId: number, reason: string) =>
     request<any>(`/v1/admin/users/${userId}?reason=${encodeURIComponent(reason)}`, { method: 'DELETE' }),
+  adminUserActivity: (params: {
+    role_group?: string;
+    status_filter?: string;
+    sort?: string;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  } = {}) => {
+    const q = new URLSearchParams();
+    if (params.role_group) q.append('role_group', params.role_group);
+    if (params.status_filter) q.append('status_filter', params.status_filter);
+    if (params.sort) q.append('sort', params.sort);
+    if (params.search) q.append('search', params.search);
+    if (params.page) q.append('page', String(params.page));
+    if (params.page_size) q.append('page_size', String(params.page_size));
+    return request<any>(`/v1/admin/user-activity?${q.toString()}`);
+  },
+  adminListStaff: () => request<any[]>('/v1/admin/staff'),
+  adminProvisionStaff: (data: { email: string; role: string; confirm_password: string; reason: string }) =>
+    request<any>('/v1/admin/staff', { method: 'POST', body: JSON.stringify(data) }),
 
   adminListPatients: (params: { search?: string; page?: number; page_size?: number } = {}) => {
     const q = new URLSearchParams();

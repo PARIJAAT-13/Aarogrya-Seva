@@ -127,3 +127,72 @@ def test_super_admin_cli_refuses_patient_promotion():
     _, pat_email = _create_user_with_role(UserRole.PATIENT.value)
     rc = provision_super_admin(email=pat_email, create_additional=True)
     assert rc == 2
+
+
+def test_unified_login_hierarchy_user_activity_and_staff_provisioning():
+    _, pat_email = _create_user_with_role(UserRole.PATIENT.value)
+    _, aud_email = _create_user_with_role(UserRole.SECURITY_AUDITOR.value)
+    _, ops_email = _create_user_with_role(UserRole.OPERATIONS_ADMIN.value)
+    sup_id, sup_email = _create_user_with_role(UserRole.SUPER_ADMIN.value)
+
+    with TestClient(app) as client:
+        # Unified login using identifier + remember_me
+        pat_res = client.post("/api/v1/auth/login", json={"identifier": pat_email, "password": "StrongPass!123", "remember_me": True})
+        assert pat_res.status_code == 200
+        assert pat_res.json()["user"]["role"] == "patient"
+
+        # Security Auditor can read audit logs & user activity, cannot modify roles or provision staff
+        aud_tok = _login(client, aud_email).json()["access_token"]
+        aud_hdr = {"Authorization": f"Bearer {aud_tok}"}
+        assert client.get("/api/v1/admin/audit-logs", headers=aud_hdr).status_code == 200
+        assert client.patch(f"/api/v1/admin/users/{sup_id}/role", headers=aud_hdr, json={"role": "patient", "reason": "attempt"}).status_code == 403
+        assert client.post("/api/v1/admin/staff", headers=aud_hdr, json={
+            "email": f"newstaff_{uuid.uuid4().hex[:6]}@example.com",
+            "role": "operations_admin",
+            "confirm_password": "StrongPass!123",
+            "reason": "unauthorized_test",
+        }).status_code == 403
+
+        # Operations Admin cannot provision staff
+        ops_tok = _login(client, ops_email).json()["access_token"]
+        ops_hdr = {"Authorization": f"Bearer {ops_tok}"}
+        assert client.post("/api/v1/admin/staff", headers=ops_hdr, json={
+            "email": f"newstaff_{uuid.uuid4().hex[:6]}@example.com",
+            "role": "content_manager",
+            "confirm_password": "StrongPass!123",
+            "reason": "unauthorized_test",
+        }).status_code == 403
+
+        # Super Admin can view user activity (including patient login) & staff, and provision staff with reauth
+        sup_tok = _login(client, sup_email).json()["access_token"]
+        sup_hdr = {"Authorization": f"Bearer {sup_tok}"}
+        act = client.get("/api/v1/admin/user-activity?role_group=patients", headers=sup_hdr)
+        assert act.status_code == 200
+        act_data = act.json()
+        assert any(it["email"] == pat_email for it in act_data["items"])
+        assert len(act_data["recent_auth_events"]) >= 1
+
+        staff_list = client.get("/api/v1/admin/staff", headers=sup_hdr)
+        assert staff_list.status_code == 200
+        assert any(s["email"] == sup_email for s in staff_list.json())
+
+        # Wrong confirm_password rejected
+        bad_prov = client.post("/api/v1/admin/staff", headers=sup_hdr, json={
+            "email": f"newstaff_{uuid.uuid4().hex[:6]}@example.com",
+            "role": "content_manager",
+            "confirm_password": "WrongPassword",
+            "reason": "valid_audit_reason",
+        })
+        assert bad_prov.status_code == 403
+
+        # Valid Super Admin staff provisioning succeeds
+        ok_prov = client.post("/api/v1/admin/staff", headers=sup_hdr, json={
+            "email": f"newstaff_{uuid.uuid4().hex[:6]}@example.com",
+            "role": "content_manager",
+            "confirm_password": "StrongPass!123",
+            "reason": "onboarding_content_mgr",
+        })
+        assert ok_prov.status_code == 201
+        assert ok_prov.json()["role"] == "content_manager"
+        assert ok_prov.json()["temporary_password"]
+

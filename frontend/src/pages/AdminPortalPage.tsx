@@ -50,6 +50,7 @@ import {
   AdminTicketsModule,
 } from './admin/AdminOpsGovernanceModules';
 import { AdminSystemHealthModule } from './admin/AdminSystemHealthModule';
+import { AdminStaffModule, AdminUserActivityModule } from './admin/AdminActivityAndStaffModules';
 
 type AdminSection =
   | 'overview'
@@ -58,6 +59,10 @@ type AdminSection =
   | 'patients'
   | 'doctors'
   | 'asha_workers'
+  | 'staff'
+  | 'verification'
+  | 'activity'
+  | 'auth_monitoring'
   | 'ai'
   | 'voice'
   | 'system_health'
@@ -77,6 +82,10 @@ const SECTION_TO_PATH: Record<AdminSection, string> = {
   patients: '/admin/patients',
   doctors: '/admin/doctors',
   asha_workers: '/admin/asha-workers',
+  staff: '/admin/staff',
+  verification: '/admin/verification',
+  activity: '/admin/activity',
+  auth_monitoring: '/admin/auth-monitoring',
   ai: '/admin/ai-services',
   voice: '/admin/voice',
   system_health: '/admin/system-health',
@@ -99,6 +108,10 @@ const PATH_TO_SECTION: Record<string, AdminSection> = {
   '/admin/patients': 'patients',
   '/admin/doctors': 'doctors',
   '/admin/asha-workers': 'asha_workers',
+  '/admin/staff': 'staff',
+  '/admin/verification': 'verification',
+  '/admin/activity': 'activity',
+  '/admin/auth-monitoring': 'auth_monitoring',
   '/admin/ai-services': 'ai',
   '/admin/voice': 'voice',
   '/admin/system-health': 'system_health',
@@ -129,21 +142,25 @@ const NAV_GROUPS: NavGroup[] = [
   {
     group: 'Access & Directories',
     items: [
-      { id: 'users', label: 'User Directory', icon: Users, perm: 'users:read' },
-      { id: 'rbac', label: 'Roles & Permissions', icon: KeyRound, perm: 'admin:portal' },
-      { id: 'patients', label: 'Patients (Masked)', icon: UserCheck, perm: 'patients:read_masked' },
-      { id: 'doctors', label: 'Doctors', icon: Stethoscope, perm: 'professionals:verify' },
-      { id: 'asha_workers', label: 'ASHA Workers', icon: UserCheck, perm: 'professionals:verify' },
+      { id: 'users', label: 'User Management', icon: Users, perm: 'users:read' },
+      { id: 'patients', label: 'Patient Directory', icon: UserCheck, perm: 'patients:read_masked' },
+      { id: 'doctors', label: 'Doctor Directory', icon: Stethoscope, perm: 'professionals:verify' },
+      { id: 'asha_workers', label: 'ASHA Worker Directory', icon: UserCheck, perm: 'professionals:verify' },
+      { id: 'staff', label: 'Administrative Staff', icon: ShieldCheck, perm: 'users:read' },
+      { id: 'rbac', label: 'Roles & Permissions', icon: KeyRound, perm: 'roles:manage' },
+      { id: 'verification', label: 'Account Verification', icon: CheckCircle2, perm: 'professionals:verify' },
+      { id: 'activity', label: 'User Activity', icon: Activity, perm: 'users:read' },
+      { id: 'auth_monitoring', label: 'Auth Monitoring', icon: Lock, perm: 'security:read' },
     ],
   },
   {
     group: 'AI, Voice & Security',
     items: [
       { id: 'ai', label: 'AI Services', icon: Bot, perm: 'ai:configure' },
-      { id: 'voice', label: 'Voice AI Config', icon: Mic, perm: 'voice:configure' },
+      { id: 'voice', label: 'Gemini Live Monitoring', icon: Mic, perm: 'voice:configure' },
       { id: 'system_health', label: 'System Health', icon: Activity, perm: 'analytics:read' },
-      { id: 'otp_security', label: 'OTP & Auth Security', icon: Smartphone, perm: 'security:read' },
-      { id: 'mfa_self', label: 'My Admin MFA', icon: Lock },
+      { id: 'otp_security', label: 'Security Center', icon: Smartphone, perm: 'security:read' },
+      { id: 'mfa_self', label: 'My Account', icon: Lock },
     ],
   },
   {
@@ -433,7 +450,7 @@ export const AdminPortalPage: React.FC = () => {
             type="button"
             onClick={() => {
               logout();
-              navigate('/admin/login');
+              navigate('/login');
             }}
             className="min-h-10 px-3.5 py-2 rounded-xl bg-[#7A1E1E] hover:bg-[#932626] text-xs sm:text-sm font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
           >
@@ -511,6 +528,15 @@ export const AdminPortalPage: React.FC = () => {
               subtitle="Review community ASHA worker profiles, verify credentials, and monitor account status."
             />
           )}
+          {section === 'staff' && <AdminStaffModule />}
+          {section === 'verification' && (
+            <AdminProfessionalsModule
+              heading="Account & Credential Verification"
+              subtitle="Approve or reject pending Doctor and ASHA Worker verification requests."
+            />
+          )}
+          {section === 'activity' && <AdminUserActivityModule initialTab="users" />}
+          {section === 'auth_monitoring' && <AdminUserActivityModule initialTab="auth" />}
           {section === 'ai' && <AdminAiControlModule />}
           {section === 'voice' && <AdminVoiceModule />}
           {section === 'system_health' && <AdminSystemHealthModule />}

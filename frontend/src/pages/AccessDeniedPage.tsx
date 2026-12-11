@@ -10,9 +10,9 @@ export const AccessDeniedPage: React.FC = () => {
   const homePath = canAccessAdminPortal
     ? '/admin/dashboard'
     : canAccessProfessionalPortal
-      ? '/professional'
+      ? '/doctor'
       : canAccessWorkerPortal
-        ? '/worker'
+        ? '/asha'
         : '/patient/dashboard';
 
   return (
@@ -41,11 +41,11 @@ export const AccessDeniedPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => navigate('/admin/login')}
+            onClick={() => navigate('/login')}
             className="w-full min-h-11 rounded-xl border border-[#C0C9BF] text-sm font-medium text-[#18201B] hover:bg-[#F8FAF4] flex items-center justify-center gap-2"
           >
             <ShieldCheck className="w-4 h-4 text-[#004526]" />
-            Administrator Sign In
+            Back to Sign In
           </button>
         </div>
       </div>

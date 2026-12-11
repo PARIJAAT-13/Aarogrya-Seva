@@ -7,6 +7,7 @@ Phase 3 Enterprise Admin Command Centre — Part 1:
 - Healthcare Professional Credential Verification Workflow
 """
 
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -16,7 +17,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.rbac import RequirePermission, has_permission, mask_phone_number
-from app.core.security import verify_password
+from app.core.security import hash_password, verify_password
 from app.database.session import get_db
 from app.models.activity import ActivityLog
 from app.models.admin_ops import AiUsageEvent, ProfessionalVerificationReview, SupportTicket
@@ -99,6 +100,13 @@ class ProfessionalReviewRequest(BaseModel):
     decision: str = Field(..., pattern="^(approved|rejected|suspended|pending)$")
     license_checked: bool = False
     notes: str = Field(..., min_length=3, max_length=500)
+
+
+class AdminStaffCreateRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+    role: str = Field(..., min_length=3, max_length=60)
+    confirm_password: str = Field(..., min_length=1, max_length=200)
+    reason: str = Field(..., min_length=5, max_length=300)
 
 
 # =========================================================================
@@ -521,6 +529,15 @@ def admin_update_user_status(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot change your own account status.")
     if target.role in (UserRole.SUPER_ADMIN.value, UserRole.ADMIN.value) and current_user.role not in (UserRole.SUPER_ADMIN.value, UserRole.ADMIN.value):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only Super Admin may modify Super Admin accounts.")
+    if target.role == UserRole.SUPER_ADMIN.value and payload.account_status != "active":
+        active_super_count = (
+            db.query(func.count(User.id))
+            .filter(User.role == UserRole.SUPER_ADMIN.value, User.is_active.is_(True), User.account_status == "active")
+            .scalar()
+            or 0
+        )
+        if active_super_count <= 1:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot suspend or deactivate the final active Super Admin account.")
 
     target.account_status = payload.account_status
     target.is_active = payload.account_status == "active"
@@ -593,6 +610,15 @@ def admin_update_user_role(
             )
 
     old_role = target.role
+    if old_role == UserRole.SUPER_ADMIN.value and new_role != UserRole.SUPER_ADMIN.value:
+        active_super_count = (
+            db.query(func.count(User.id))
+            .filter(User.role == UserRole.SUPER_ADMIN.value, User.is_active.is_(True), User.account_status == "active")
+            .scalar()
+            or 0
+        )
+        if active_super_count <= 1:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot demote the final Super Admin account.")
     target.role = new_role
     target.token_version = (target.token_version or 1) + 1
     db.commit()
@@ -1017,4 +1043,245 @@ def admin_patient_intelligence_aggregates(
             "appointments": int(db.query(func.count(AppointmentReminder.id)).scalar() or 0),
         },
         "privacy_notice": "Aggregate counts only; zero individual medical records or diagnoses are returned.",
+    }
+
+
+# =========================================================================
+# 5. User Activity & Authentication Monitoring + Administrative Staff
+# =========================================================================
+@router.get("/user-activity")
+def admin_user_activity_monitoring(
+    role_group: str = Query("all"),
+    status_filter: Optional[str] = Query(None),
+    sort: str = Query("recent_login"),
+    search: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    current_user: User = Depends(RequirePermission("users:read")),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    day_ago = now - timedelta(days=1)
+
+    q = db.query(User)
+    if role_group == "patients":
+        q = q.filter(User.role == UserRole.PATIENT.value)
+    elif role_group == "doctors":
+        q = q.filter(User.role == UserRole.HEALTHCARE_PROFESSIONAL.value)
+    elif role_group == "asha_workers":
+        q = q.filter(User.role == UserRole.HEALTHCARE_WORKER.value)
+    elif role_group == "admins":
+        q = q.filter(User.role.in_(list(ADMIN_PORTAL_ROLES)))
+
+    if status_filter == "active":
+        q = q.filter(User.is_active.is_(True), User.account_status == "active")
+    elif status_filter == "inactive":
+        q = q.filter(or_(User.is_active.is_(False), User.account_status != "active"))
+
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        q = q.filter(or_(User.email.ilike(like), User.role.ilike(like)))
+
+    total = q.count()
+    if sort == "recent_registered":
+        q = q.order_by(User.created_at.desc(), User.id.desc())
+    else:
+        q = q.order_by(User.last_login_at.desc().nullslast(), User.id.desc())
+
+    users = q.offset((page - 1) * page_size).limit(page_size).all()
+    items = []
+    for u in users:
+        full_name = None
+        if u.patient_profile:
+            full_name = u.patient_profile.full_name
+        elif u.worker_profile:
+            full_name = u.worker_profile.full_name
+        elif u.role in ADMIN_PORTAL_ROLES:
+            full_name = u.role.replace("_", " ").title()
+
+        active_sess = db.query(UserSession).filter(UserSession.user_id == u.id, UserSession.is_active.is_(True)).all()
+        latest_seen = max((s.last_seen_at for s in active_sess if s.last_seen_at), default=u.last_login_at)
+        recent_auth = (
+            db.query(AuditEvent)
+            .filter(
+                AuditEvent.category == "auth",
+                or_(AuditEvent.actor_user_id == u.id, AuditEvent.resource_id == str(u.id)),
+            )
+            .order_by(AuditEvent.id.desc())
+            .limit(3)
+            .all()
+        )
+        items.append({
+            "id": u.id,
+            "full_name": full_name or u.email,
+            "email": u.email,
+            "role": u.role,
+            "account_status": u.account_status,
+            "is_active": u.is_active,
+            "mfa_enabled": bool(u.mfa_enabled),
+            "created_at": u.created_at,
+            "last_login_at": u.last_login_at,
+            "last_activity_at": latest_seen,
+            "active_sessions_count": len(active_sess),
+            "recent_login_events": [
+                {
+                    "action": ev.action,
+                    "outcome": ev.outcome,
+                    "ip_address": ev.ip_address,
+                    "created_at": ev.created_at,
+                }
+                for ev in recent_auth
+            ],
+        })
+
+    recent_auth_events = (
+        db.query(AuditEvent)
+        .filter(AuditEvent.category == "auth")
+        .order_by(AuditEvent.id.desc())
+        .limit(25)
+        .all()
+    )
+    failed_24h = (
+        db.query(func.count(AuditEvent.id))
+        .filter(AuditEvent.category == "auth", AuditEvent.action == "LOGIN_FAILED", AuditEvent.created_at >= day_ago)
+        .scalar()
+        or 0
+    )
+    lockouts_24h = (
+        db.query(func.count(AuditEvent.id))
+        .filter(AuditEvent.category == "auth", AuditEvent.action == "LOGIN_LOCKOUT", AuditEvent.created_at >= day_ago)
+        .scalar()
+        or 0
+    )
+    active_sessions_total = db.query(func.count(UserSession.id)).filter(UserSession.is_active.is_(True)).scalar() or 0
+
+    return {
+        "total": int(total),
+        "page": page,
+        "page_size": page_size,
+        "summary": {
+            "failed_logins_24h": int(failed_24h),
+            "lockouts_24h": int(lockouts_24h),
+            "active_sessions_total": int(active_sessions_total),
+        },
+        "items": items,
+        "recent_auth_events": [
+            {
+                "id": ev.id,
+                "action": ev.action,
+                "actor_user_id": ev.actor_user_id,
+                "actor_role": ev.actor_role,
+                "outcome": ev.outcome,
+                "ip_address": ev.ip_address,
+                "details": ev.details,
+                "created_at": ev.created_at,
+            }
+            for ev in recent_auth_events
+        ],
+    }
+
+
+@router.get("/staff")
+def admin_list_staff(
+    current_user: User = Depends(RequirePermission("users:read")),
+    db: Session = Depends(get_db),
+):
+    staff = (
+        db.query(User)
+        .filter(User.role.in_(list(ADMIN_PORTAL_ROLES)))
+        .order_by(User.id.asc())
+        .all()
+    )
+    output = []
+    for u in staff:
+        active_sessions = (
+            db.query(func.count(UserSession.id))
+            .filter(UserSession.user_id == u.id, UserSession.is_active.is_(True))
+            .scalar()
+            or 0
+        )
+        actions_count = (
+            db.query(func.count(AuditEvent.id))
+            .filter(AuditEvent.actor_user_id == u.id)
+            .scalar()
+            or 0
+        )
+        output.append({
+            "id": u.id,
+            "email": u.email,
+            "role": u.role,
+            "account_status": u.account_status,
+            "is_active": u.is_active,
+            "mfa_enabled": bool(u.mfa_enabled),
+            "active_sessions_count": int(active_sessions),
+            "audit_actions_count": int(actions_count),
+            "last_login_at": u.last_login_at,
+            "created_at": u.created_at,
+        })
+    return output
+
+
+@router.post("/staff", status_code=status.HTTP_201_CREATED)
+def admin_provision_staff(
+    payload: AdminStaffCreateRequest,
+    request: Request,
+    current_user: User = Depends(RequirePermission("users:manage")),
+    db: Session = Depends(get_db),
+):
+    if current_user.role not in (UserRole.SUPER_ADMIN.value, UserRole.ADMIN.value):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Super Admin may provision administrative staff accounts.",
+        )
+    if not verify_password(payload.confirm_password, current_user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Reauthentication failed. Please enter your current password.",
+        )
+
+    target_role = payload.role.strip().lower()
+    allowed_staff_roles = ADMIN_PORTAL_ROLES - {UserRole.SUPER_ADMIN.value, UserRole.ADMIN.value}
+    if target_role not in allowed_staff_roles:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Role must be one of: {', '.join(sorted(allowed_staff_roles))}. Super Admin accounts must be provisioned via backend CLI.",
+        )
+
+    clean_email = payload.email.strip().lower()
+    if "@" not in clean_email or db.query(User).filter(func.lower(User.email) == clean_email).first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is invalid or already registered.")
+
+    temp_password = secrets.token_urlsafe(16)
+    staff_user = User(
+        email=clean_email,
+        hashed_password=hash_password(temp_password),
+        role=target_role,
+        is_active=True,
+        account_status="active",
+        preferred_language="English",
+    )
+    db.add(staff_user)
+    db.commit()
+    db.refresh(staff_user)
+
+    record_audit_event(
+        db,
+        actor_user_id=current_user.id,
+        actor_role=current_user.role,
+        action="ADMIN_STAFF_PROVISIONED",
+        category="security",
+        resource_type="user",
+        resource_id=str(staff_user.id),
+        reason=payload.reason.strip(),
+        details=f"Provisioned administrative staff #{staff_user.id} with role={target_role}",
+        ip_address=request.client.host if request.client else None,
+        request_id=getattr(request.state, "request_id", None),
+    )
+
+    return {
+        "id": staff_user.id,
+        "email": staff_user.email,
+        "role": staff_user.role,
+        "temporary_password": temp_password,
+        "note": "Share this one-time temporary password securely. User should change it and enroll MFA after login.",
     }

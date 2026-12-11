@@ -21,7 +21,6 @@ import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { UsersManagementPage } from './pages/UsersManagementPage';
 import { LoginPage } from './pages/LoginPage';
-import { AdminLoginPage } from './pages/AdminLoginPage';
 import { AccessDeniedPage } from './pages/AccessDeniedPage';
 
 // Core Health Assistant Pages
@@ -540,10 +539,9 @@ const PortalRouter: React.FC = () => {
   if (!user) {
     return (
       <Routes>
-        <Route path="/admin/login" element={<AdminLoginPage />} />
-        <Route path="/admin/*" element={<Navigate to="/admin/login" replace />} />
+        <Route path="/admin/login" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<LoginPage />} />
-        <Route path="*" element={<LoginPage />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     );
   }
@@ -551,41 +549,34 @@ const PortalRouter: React.FC = () => {
   const defaultPortalHome = canAccessAdminPortal
     ? '/admin/dashboard'
     : canAccessProfessionalPortal
-      ? '/professional'
+      ? '/doctor'
       : canAccessWorkerPortal
-        ? '/worker'
+        ? '/asha'
         : '/patient/dashboard';
 
   return (
     <Routes>
-      <Route
-        path="/admin/login"
-        element={<Navigate to={canAccessAdminPortal ? '/admin/dashboard' : '/access-denied'} replace />}
-      />
+      <Route path="/admin/login" element={<Navigate to={defaultPortalHome} replace />} />
       <Route
         path="/admin/*"
         element={canAccessAdminPortal ? <AdminPortalPage /> : <AccessDeniedPage />}
       />
       <Route path="/access-denied" element={<AccessDeniedPage />} />
       <Route
+        path="/doctor/*"
+        element={canAccessProfessionalPortal ? <ProfessionalPortalPage /> : <AccessDeniedPage />}
+      />
+      <Route
         path="/professional/*"
-        element={
-          canAccessProfessionalPortal ? (
-            <ProfessionalPortalPage />
-          ) : (
-            <AccessDeniedPage />
-          )
-        }
+        element={canAccessProfessionalPortal ? <ProfessionalPortalPage /> : <AccessDeniedPage />}
+      />
+      <Route
+        path="/asha/*"
+        element={canAccessWorkerPortal ? <WorkerPortalPage /> : <AccessDeniedPage />}
       />
       <Route
         path="/worker/*"
-        element={
-          canAccessWorkerPortal ? (
-            <WorkerPortalPage />
-          ) : (
-            <AccessDeniedPage />
-          )
-        }
+        element={canAccessWorkerPortal ? <WorkerPortalPage /> : <AccessDeniedPage />}
       />
       <Route path="/login" element={<Navigate to={defaultPortalHome} replace />} />
       <Route path="/patient/:tab" element={<MainLayout />} />

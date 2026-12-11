@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useAuth, SUPPORTED_LANGUAGES } from '../context/AuthContext';
 import { api } from '../services/api';
 import { COUNTRY_CODES, MfaEnrollmentFlow } from '../components/AuthMfaControls';
@@ -17,6 +16,8 @@ import {
   KeyRound,
   CheckCircle2,
   ArrowLeft,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { normalizeAppLanguage, UI_COPY } from '../utils/uiText';
 
@@ -49,6 +50,8 @@ export const LoginPage: React.FC = () => {
 
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
 
   // Mobile OTP Login state
   const [otpCountryCode, setOtpCountryCode] = useState('+91');
@@ -222,9 +225,9 @@ export const LoginPage: React.FC = () => {
     setErrorMsg('');
     setIsLoading(true);
     try {
-      await login(loginEmail.trim().toLowerCase(), loginPassword);
+      await login(loginEmail.trim(), loginPassword, rememberMe);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Please check your email and password.');
+      setErrorMsg(err.message || 'Invalid credentials. Please check your email/mobile number and password.');
     } finally {
       setIsLoading(false);
     }
@@ -427,53 +430,6 @@ export const LoginPage: React.FC = () => {
           </div>
         ) : (
           <>
-        {/* Quick Access Buttons (development/testing only — hidden in production) */}
-        {authMethods?.demo_shortcuts_enabled && (
-        <div className="p-4 bg-[#F8FAF4] rounded-2xl border border-[#C0C9BF] space-y-3">
-          <div className="text-sm font-semibold text-[#18201B]">
-            Quick Sign-In for Testing
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-            <button
-              type="button"
-              onClick={() => handleDemoLogin('patient')}
-              disabled={isLoading}
-              className="min-h-12 px-3 py-2.5 bg-[#EAF3E9] hover:bg-[#DCEAD9] border border-[#C0C9BF] rounded-xl text-base font-semibold text-[#004526] flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <User className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Patient</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDemoLogin('asha_worker')}
-              disabled={isLoading}
-              className="min-h-12 px-3 py-2.5 bg-[#FFEDE6] hover:bg-[#FFE0D4] border border-[#FDAB84] rounded-xl text-base font-semibold text-[#542105] flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Stethoscope className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>ASHA Worker</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDemoLogin('healthcare_worker')}
-              disabled={isLoading}
-              className="min-h-12 px-3 py-2.5 bg-[#FFEDE6] hover:bg-[#FFE0D4] border border-[#FDAB84] rounded-xl text-base font-semibold text-[#542105] flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Stethoscope className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Doctor</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDemoLogin('admin')}
-              disabled={isLoading}
-              className="min-h-12 px-3 py-2.5 bg-[#004526] hover:bg-[#1B5E3A] rounded-xl text-base font-semibold text-white flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Admin</span>
-            </button>
-          </div>
-        </div>
-        )}
-
         {/* Form Tabs */}
         <div className="grid grid-cols-3 gap-1 bg-[#F8FAF4] p-1 rounded-xl border border-[#C0C9BF]">
           <button
@@ -600,39 +556,72 @@ export const LoginPage: React.FC = () => {
               <form onSubmit={handleLoginSubmit} className="space-y-4 text-base">
                 <div>
                   <label htmlFor="login-email" className="block font-semibold text-[#18201B] mb-1.5">
-                    Email Address
+                    Email or Registered Mobile Number
                   </label>
                   <div className="relative">
                     <Mail className="w-5 h-5 text-[#47524B] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
                     <input
                       id="login-email"
-                      type="email"
+                      type="text"
                       required
+                      autoComplete="username"
                       value={loginEmail}
                       onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder="name@example.com"
+                      placeholder="name@example.com or +919876543210"
                       className="w-full min-h-12 pl-11 pr-4 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label htmlFor="login-password" className="block font-semibold text-[#18201B] mb-1.5">
-                    Password
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="login-password" className="block font-semibold text-[#18201B]">
+                      Password
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginMethod('recover');
+                        setErrorMsg('');
+                        setInfoMsg('');
+                      }}
+                      className="text-sm font-semibold text-[#004526] hover:underline cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
                   <div className="relative">
                     <Lock className="w-5 h-5 text-[#47524B] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
                     <input
                       id="login-password"
-                      type="password"
+                      type={showPassword ? 'text' : 'password'}
                       required
+                      autoComplete="current-password"
                       value={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
                       placeholder="Enter your password"
-                      className="w-full min-h-12 pl-11 pr-4 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+                      className="w-full min-h-12 pl-11 pr-12 py-2.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-[#47524B] hover:text-[#18201B] cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                    </button>
                   </div>
                 </div>
+
+                <label className="flex items-center gap-2.5 text-sm text-[#47524B] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="w-4 h-4 accent-[#004526] rounded"
+                  />
+                  <span>Remember me on this device</span>
+                </label>
 
                 <button
                   type="submit"
@@ -1240,17 +1229,6 @@ export const LoginPage: React.FC = () => {
         )}
           </>
         )}
-      </div>
-
-      {/* Clearly visible Admin Portal entry without exposing privileged actions */}
-      <div className="max-w-md w-full mx-auto mt-5 text-center">
-        <Link
-          to="/admin/login"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-[#C0C9BF] text-sm font-semibold text-[#004526] hover:bg-[#EAF3E9]"
-        >
-          <ShieldCheck className="w-4 h-4" />
-          <span>Admin Portal Sign In</span>
-        </Link>
       </div>
     </div>
   );

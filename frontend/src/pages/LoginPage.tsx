@@ -33,10 +33,8 @@ export const LoginPage: React.FC = () => {
   // MFA verification state
   const [mfaVerifyCode, setMfaVerifyCode] = useState('');
 
-  // Forgot password / recovery state
-  const [recIdentifier, setRecIdentifier] = useState('');
-  const [recCountryCode, setRecCountryCode] = useState('+91');
-  const [recPhoneConfirm, setRecPhoneConfirm] = useState('');
+  // Forgot password / recovery state (Email OTP)
+  const [recEmail, setRecEmail] = useState('');
   const [recOtpCode, setRecOtpCode] = useState('');
   const [recNewPassword, setRecNewPassword] = useState('');
   const [recStep, setRecStep] = useState<'request' | 'confirm'>('request');
@@ -85,11 +83,11 @@ export const LoginPage: React.FC = () => {
     setInfoMsg('');
     setIsLoading(true);
     try {
-      const res = await api.requestRecovery({
-        identifier: recIdentifier.trim(),
-        country_code: recCountryCode,
+      const res = await api.requestEmailOtp({
+        email: recEmail.trim(),
+        purpose: 'recover_email',
       });
-      setInfoMsg(res?.message || 'If your details match an account, a recovery code has been sent.');
+      setInfoMsg(res?.message || 'If this email is registered, a 6-digit recovery code has been sent.');
       setRecStep('confirm');
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to start password recovery.');
@@ -104,9 +102,8 @@ export const LoginPage: React.FC = () => {
     setInfoMsg('');
     setIsLoading(true);
     try {
-      const res = await api.confirmRecovery({
-        phone_number: recPhoneConfirm.trim(),
-        country_code: recCountryCode,
+      const res = await api.recoverAccountByEmail({
+        email: recEmail.trim(),
         otp_code: recOtpCode.trim(),
         new_password: recNewPassword,
       });
@@ -237,66 +234,30 @@ export const LoginPage: React.FC = () => {
               <div>
                 <h2 className="text-lg font-heading text-[#18201B]">Reset Password</h2>
                 <p className="text-xs text-[#47524B] mt-0.5">
-                  Enter your registered email or mobile number to receive a recovery code.
+                  Enter your registered email address to receive a 6-digit recovery OTP.
                 </p>
               </div>
 
               {recStep === 'request' ? (
-                <div className="space-y-3">
-                  <div>
-                    <label htmlFor="rec-identifier" className="block text-sm font-semibold text-[#18201B] mb-1">
-                      Email or Mobile Number
-                    </label>
-                    <input
-                      id="rec-identifier"
-                      type="text"
-                      required
-                      value={recIdentifier}
-                      onChange={(e) => setRecIdentifier(e.target.value)}
-                      placeholder="name@example.com or 9876543210"
-                      className="w-full min-h-12 px-3.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B] focus:outline-none focus:border-[#004526]"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="rec-cc" className="block text-sm font-semibold text-[#18201B] mb-1">
-                      Country Code (if using mobile)
-                    </label>
-                    <select
-                      id="rec-cc"
-                      value={recCountryCode}
-                      onChange={(e) => setRecCountryCode(e.target.value)}
-                      className="w-full min-h-12 px-3 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-sm text-[#18201B]"
-                    >
-                      {COUNTRY_CODES.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <div>
+                  <label htmlFor="rec-email" className="block text-sm font-semibold text-[#18201B] mb-1">
+                    Registered Email Address
+                  </label>
+                  <input
+                    id="rec-email"
+                    type="email"
+                    required
+                    value={recEmail}
+                    onChange={(e) => setRecEmail(e.target.value)}
+                    placeholder="name@example.com"
+                    className="w-full min-h-12 px-3.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B] focus:outline-none focus:border-[#004526]"
+                  />
                 </div>
               ) : (
                 <div className="space-y-3">
                   <div>
-                    <label htmlFor="rec-phone" className="block text-sm font-semibold text-[#18201B] mb-1">
-                      Registered Mobile Number
-                    </label>
-                    <div className="relative">
-                      <Smartphone className="w-4 h-4 text-[#47524B] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                      <input
-                        id="rec-phone"
-                        type="tel"
-                        required
-                        value={recPhoneConfirm}
-                        onChange={(e) => setRecPhoneConfirm(e.target.value)}
-                        placeholder="9876543210"
-                        className="w-full min-h-12 pl-10 pr-3.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
-                      />
-                    </div>
-                  </div>
-                  <div>
                     <label htmlFor="rec-otp" className="block text-sm font-semibold text-[#18201B] mb-1">
-                      Verification Code
+                      6-Digit Email OTP
                     </label>
                     <input
                       id="rec-otp"
@@ -304,7 +265,7 @@ export const LoginPage: React.FC = () => {
                       required
                       value={recOtpCode}
                       onChange={(e) => setRecOtpCode(e.target.value)}
-                      placeholder="6-digit code"
+                      placeholder="123456"
                       className="w-full min-h-12 px-3.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
                     />
                   </div>

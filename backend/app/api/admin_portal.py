@@ -16,8 +16,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.rbac import RequirePermission, has_permission, mask_phone_number
-from app.core.security import hash_password, verify_password
+from app.core.security import create_access_token, hash_password, verify_password
 from app.database.session import get_db
 from app.models.activity import ActivityLog
 from app.models.admin_ops import AiUsageEvent, ProfessionalVerificationReview, SupportTicket
@@ -47,6 +48,7 @@ from app.models.patient import PatientProfile
 from app.models.user import ADMIN_PORTAL_ROLES, User, UserRole
 from app.models.worker import HealthcareWorkerProfile
 from app.services.audit_service import record_audit_event
+from app.services.email_service import send_templated_email
 from app.services.openai_service import OpenAIService
 from app.services.storage_service import get_storage_status
 
@@ -55,6 +57,7 @@ router = APIRouter(prefix="/admin", tags=["Enterprise Admin Portal"])
 ROLE_AUTHORITY_RANK: Dict[str, int] = {
     UserRole.PATIENT.value: 10,
     UserRole.HEALTHCARE_WORKER.value: 20,
+    UserRole.CLINIC_STAFF.value: 25,
     UserRole.HEALTHCARE_PROFESSIONAL.value: 30,
     UserRole.CONTENT_MANAGER.value: 40,
     UserRole.USER_SUPPORT_ADMIN.value: 45,
@@ -137,7 +140,23 @@ def get_executive_overview(
         or 0
     )
     healthcare_workers = db.query(func.count(User.id)).filter(User.role == UserRole.HEALTHCARE_WORKER.value).scalar() or 0
+    clinic_staff_count = db.query(func.count(User.id)).filter(User.role == UserRole.CLINIC_STAFF.value).scalar() or 0
     administrators = db.query(func.count(User.id)).filter(User.role.in_(list(ADMIN_PORTAL_ROLES))).scalar() or 0
+    pending_verifications = (
+        db.query(func.count(HealthcareWorkerProfile.id))
+        .outerjoin(
+            ProfessionalVerificationReview,
+            ProfessionalVerificationReview.worker_profile_id == HealthcareWorkerProfile.id,
+        )
+        .filter(
+            or_(
+                ProfessionalVerificationReview.id.is_(None),
+                ProfessionalVerificationReview.verification_status == "pending",
+            )
+        )
+        .scalar()
+        or 0
+    )
     recent_reg_rows = db.query(User).order_by(User.created_at.desc(), User.id.desc()).limit(8).all()
     recent_registrations = [
         {
@@ -257,7 +276,9 @@ def get_executive_overview(
             "patients": int(patient_accounts),
             "professionals": int(professional_accounts),
             "healthcare_workers": int(healthcare_workers),
+            "clinic_staff": int(clinic_staff_count),
             "administrators": int(administrators),
+            "pending_verifications": int(pending_verifications),
             "dau": int(dau),
             "wau": int(wau),
             "mau": int(mau),
@@ -1008,11 +1029,161 @@ def admin_review_professional(
         request_id=getattr(request.state, "request_id", None),
     )
 
+    if u and payload.decision == "approved" and u.role == UserRole.HEALTHCARE_PROFESSIONAL.value:
+        send_templated_email(
+            to_email=u.email,
+            template_name="doctor_approved",
+            context={"full_name": wp.full_name, "facility": wp.healthcare_facility},
+            raise_on_disabled=False,
+        )
+
     return {
         "review_id": review.id,
         "worker_profile_id": wp.id,
         "verification_status": review.verification_status,
         "reviewed_at": review.reviewed_at,
+    }
+
+
+class AdminUserCreateRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=5, max_length=255)
+    phone_number: Optional[str] = Field(None, max_length=20)
+    role: str = Field(..., min_length=3, max_length=60)
+    clinic_or_organization: Optional[str] = Field(None, max_length=160)
+    department_or_designation: Optional[str] = Field(None, max_length=120)
+    qualification: Optional[str] = Field(None, max_length=120)
+    license_number: Optional[str] = Field(None, max_length=80)
+    send_invitation: bool = True
+    reason: str = Field(..., min_length=5, max_length=300)
+
+
+@router.post("/users/create", status_code=status.HTTP_201_CREATED)
+def admin_create_user_and_invite(
+    payload: AdminUserCreateRequest,
+    request: Request,
+    current_user: User = Depends(RequirePermission("users:manage")),
+    db: Session = Depends(get_db),
+):
+    target_role = payload.role.strip().lower()
+    if target_role in (UserRole.SUPER_ADMIN.value, UserRole.ADMIN.value):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin accounts must be provisioned via backend CLI.",
+        )
+
+    role_row = db.query(RoleDefinition).filter(RoleDefinition.name == target_role, RoleDefinition.is_active.is_(True)).first()
+    if not role_row:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or inactive role selected.")
+
+    actor_rank = ROLE_AUTHORITY_RANK.get(current_user.role, 0)
+    target_rank = ROLE_AUTHORITY_RANK.get(target_role, 0)
+    if current_user.role not in (UserRole.SUPER_ADMIN.value, UserRole.ADMIN.value):
+        if target_rank >= actor_rank or target_role in ADMIN_PORTAL_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only Super Admin may create administrative staff or equal/higher roles.",
+            )
+
+    clean_email = payload.email.strip().lower()
+    if "@" not in clean_email or db.query(User).filter(func.lower(User.email) == clean_email).first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is invalid or already registered.")
+
+    # Never email plaintext passwords: assign random unshared secret until user completes invitation setup
+    unshared_secret = secrets.token_urlsafe(32)
+    new_user = User(
+        email=clean_email,
+        hashed_password=hash_password(unshared_secret),
+        role=target_role,
+        is_active=True,
+        account_status="active",
+        phone_number=payload.phone_number.strip() if payload.phone_number else None,
+        preferred_language="English",
+    )
+    db.add(new_user)
+    db.flush()
+
+    if target_role == UserRole.PATIENT.value:
+        db.add(
+            PatientProfile(
+                user_id=new_user.id,
+                full_name=payload.full_name.strip(),
+                phone_number=(payload.phone_number or "").strip(),
+                preferred_language="English",
+                village="",
+                district="",
+                state="",
+            )
+        )
+    elif target_role in (
+        UserRole.HEALTHCARE_PROFESSIONAL.value,
+        UserRole.CLINIC_STAFF.value,
+        UserRole.HEALTHCARE_WORKER.value,
+    ):
+        db.add(
+            HealthcareWorkerProfile(
+                user_id=new_user.id,
+                full_name=payload.full_name.strip(),
+                phone_number=(payload.phone_number or "").strip(),
+                qualification=(payload.qualification or "Verified Staff").strip(),
+                healthcare_facility=(payload.clinic_or_organization or "AarogyaSeva Clinic").strip(),
+                designation=(payload.department_or_designation or target_role.replace("_", " ").title()).strip(),
+                license_number=payload.license_number.strip() if payload.license_number else None,
+                preferred_language="English",
+            )
+        )
+
+    db.commit()
+    db.refresh(new_user)
+
+    invite_token = create_access_token(
+        subject=new_user.id,
+        role=new_user.role,
+        expires_delta=timedelta(hours=48),
+        token_version=new_user.token_version or 1,
+        purpose="account_invite",
+    )
+    frontend_base = getattr(settings, "FRONTEND_BASE_URL", "https://aarogyaseva.pages.dev").rstrip("/")
+    setup_url = f"{frontend_base}/accept-invitation?token={invite_token}"
+
+    email_status = "skipped"
+    if payload.send_invitation:
+        tpl = "clinic_staff_created" if target_role == UserRole.CLINIC_STAFF.value else (
+            "admin_invitation" if target_role in ADMIN_PORTAL_ROLES else "account_created"
+        )
+        email_status = send_templated_email(
+            to_email=new_user.email,
+            template_name=tpl,
+            context={
+                "full_name": payload.full_name.strip(),
+                "role": target_role,
+                "facility": payload.clinic_or_organization or "AarogyaSeva",
+                "setup_url": setup_url,
+            },
+            raise_on_disabled=False,
+        )
+
+    record_audit_event(
+        db,
+        actor_user_id=current_user.id,
+        actor_role=current_user.role,
+        action="ADMIN_CREATED_USER",
+        category="admin",
+        resource_type="user",
+        resource_id=str(new_user.id),
+        reason=payload.reason.strip(),
+        details=f"Created user #{new_user.id} role={target_role}, invitation_email={email_status}",
+        ip_address=request.client.host if request.client else None,
+        request_id=getattr(request.state, "request_id", None),
+    )
+
+    return {
+        "id": new_user.id,
+        "email": new_user.email,
+        "role": new_user.role,
+        "account_status": new_user.account_status,
+        "email_status": email_status,
+        "setup_url": setup_url if email_status != "smtp_sent" else None,
     }
 
 

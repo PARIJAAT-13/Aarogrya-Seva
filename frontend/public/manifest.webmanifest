@@ -34,5 +34,17 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "Ask Sevak",
+      "short_name": "Sevak",
+      "url": "/patient/preview_sevak"
+    },
+    {
+      "name": "Health Vault",
+      "short_name": "Vault",
+      "url": "/patient/vault"
+    }
   ]
 }

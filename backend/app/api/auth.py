@@ -4,6 +4,7 @@ from typing import List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -1402,3 +1403,46 @@ def recover_account_by_email(
     db.commit()
     log_activity(db, user.id, "ACCOUNT_RECOVERED_EMAIL", "auth", str(user.id), "Password reset via verified email OTP", client_ip)
     return _complete_login_or_mfa_challenge(db, user, request, auth_method="email_recovery")
+
+
+class InvitationAcceptRequest(BaseModel):
+    token: str = Field(..., min_length=10)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+@router.post("/invitation/accept", response_model=TokenResponse)
+def accept_account_invitation(
+    payload: InvitationAcceptRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    decoded = decode_access_token(payload.token.strip())
+    if not decoded or decoded.get("purpose") != "account_invite" or not decoded.get("sub"):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired invitation link.")
+
+    user = db.query(User).filter(User.id == int(decoded["sub"])).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+    if int(decoded.get("tv", 1)) != int(getattr(user, "token_version", 1) or 1):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="This invitation link has already been used.")
+    if not user.is_active or (getattr(user, "account_status", "active") or "active") != "active":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is suspended or deactivated.")
+
+    user.hashed_password = hash_password(payload.new_password)
+    user.token_version = (getattr(user, "token_version", 1) or 1) + 1
+    db.commit()
+
+    client_ip = request.client.host if request.client else None
+    log_activity(db, user.id, "INVITATION_ACCEPTED", "auth", str(user.id), "User verified email and set password", client_ip)
+    record_audit_event(
+        db,
+        actor_user_id=user.id,
+        actor_role=user.role,
+        action="INVITATION_ACCEPTED",
+        category="auth",
+        resource_type="user",
+        resource_id=str(user.id),
+        details="Account invitation accepted and password configured",
+        ip_address=client_ip,
+    )
+    return _complete_login_or_mfa_challenge(db, user, request, auth_method="invitation")

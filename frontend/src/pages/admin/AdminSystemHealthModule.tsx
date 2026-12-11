@@ -14,8 +14,13 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 
-export const AdminSystemHealthModule: React.FC = () => {
+export const AdminSystemHealthModule: React.FC<{ initialFocus?: 'health' | 'pwa' }> = ({ initialFocus = 'health' }) => {
   const [data, setData] = useState<any | null>(null);
+  const [smtpHealth, setSmtpHealth] = useState<any | null>(null);
+  const [testRecipient, setTestRecipient] = useState('');
+  const [smtpTesting, setSmtpTesting] = useState(false);
+  const [smtpResult, setSmtpResult] = useState<any | null>(null);
+  const [swActive, setSwActive] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -23,12 +28,34 @@ export const AdminSystemHealthModule: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const res = await api.adminSystemHealth();
+      const [res, smtp] = await Promise.all([
+        api.adminSystemHealth(),
+        api.adminSmtpHealth().catch(() => null),
+      ]);
       setData(res);
+      setSmtpHealth(smtp);
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration('/sw.js').catch(() => undefined);
+        setSwActive(Boolean(reg?.active));
+      }
     } catch (err: any) {
       setError(err?.message || 'Unable to load system health telemetry.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleTestSmtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSmtpTesting(true);
+    setSmtpResult(null);
+    try {
+      const res = await api.adminTestSmtp(testRecipient.trim() || undefined);
+      setSmtpResult(res);
+    } catch (err: any) {
+      setSmtpResult({ error: err?.message || 'SMTP test failed.' });
+    } finally {
+      setSmtpTesting(false);
     }
   };
 
@@ -60,9 +87,11 @@ export const AdminSystemHealthModule: React.FC = () => {
     <div className="space-y-5">
       <div className="bg-white border border-[#C0C9BF] rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-heading font-bold text-[#18201B]">System &amp; Infrastructure Monitoring</h2>
+          <h2 className="text-xl font-heading font-bold text-[#18201B]">
+            {initialFocus === 'pwa' ? 'Website & PWA Overview' : 'System & Infrastructure Monitoring'}
+          </h2>
           <p className="text-xs text-[#47524B]">
-            Live service health across API, database, authentication, Gemini AI, voice, storage, and OTP/email (zero secrets exposed).
+            Live service health across API, database, authentication, SMTP, Gemini AI, voice, storage, and PWA manifest/service worker.
           </p>
         </div>
         <button
@@ -143,6 +172,48 @@ export const AdminSystemHealthModule: React.FC = () => {
             <Smartphone className="w-3.5 h-3.5 inline mr-1" />
             SMS: {data.otp_email.sms_provider} • Email: {data.otp_email.email_configured ? 'Configured' : 'Fallback'} • 24h SMS fails: {data.otp_email.sms_failures_24h}
           </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-white border border-[#C0C9BF] rounded-2xl p-5 space-y-3">
+          <h3 className="text-base font-heading font-bold text-[#18201B]">SMTP Email Health &amp; Delivery Test</h3>
+          <div className="text-xs text-[#47524B] space-y-1">
+            <div>Provider: <strong>{smtpHealth?.provider || data.otp_email?.smtp_provider || 'disabled'}</strong> • Configured: <strong>{smtpHealth?.configured ? 'Yes' : 'No'}</strong></div>
+            {smtpHealth?.error && <div className="text-[#BA1A1A]">Status: {smtpHealth.error}</div>}
+          </div>
+          <form onSubmit={handleTestSmtp} className="flex flex-wrap gap-2">
+            <input
+              type="email"
+              value={testRecipient}
+              onChange={(e) => setTestRecipient(e.target.value)}
+              placeholder="Optional test recipient email"
+              className="flex-1 min-h-10 px-3 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-xs"
+            />
+            <button
+              type="submit"
+              disabled={smtpTesting}
+              className="min-h-10 px-3.5 rounded-xl bg-[#004526] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {smtpTesting ? 'Testing...' : 'Test SMTP Delivery'}
+            </button>
+          </form>
+          {smtpResult && (
+            <div className="text-xs p-2.5 rounded-xl bg-[#F8FAF4] border border-[#E6ECE5]">
+              Connected: {String(Boolean(smtpResult.smtp_connected))} • Auth: {String(Boolean(smtpResult.authenticated))} • Sent: {String(Boolean(smtpResult.test_email_sent))}
+              {smtpResult.error ? ` • Error: ${smtpResult.error}` : ''}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white border border-[#C0C9BF] rounded-2xl p-5 space-y-2.5">
+          <h3 className="text-base font-heading font-bold text-[#18201B]">Website &amp; PWA Status</h3>
+          <div className="text-xs text-[#47524B] space-y-1">
+            <div>Frontend Origin: <strong className="font-mono text-[#18201B]">{window.location.origin}</strong></div>
+            <div>Service Worker (`/sw.js`): <strong className={swActive ? 'text-[#09522F]' : 'text-[#703719]'}>{swActive ? 'Active' : 'Registering / Inactive'}</strong></div>
+            <div>Web Manifest: <strong className="text-[#09522F]">/manifest.webmanifest (Standalone)</strong></div>
+            <div>Display Mode: <strong>{window.matchMedia('(display-mode: standalone)').matches ? 'Installed Standalone App' : 'Browser Tab'}</strong></div>
+          </div>
         </div>
       </div>
 

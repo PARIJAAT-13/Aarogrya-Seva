@@ -58,6 +58,7 @@ type AdminSection =
   | 'rbac'
   | 'patients'
   | 'doctors'
+  | 'clinic_staff'
   | 'asha_workers'
   | 'staff'
   | 'verification'
@@ -66,6 +67,7 @@ type AdminSection =
   | 'ai'
   | 'voice'
   | 'system_health'
+  | 'pwa'
   | 'otp_security'
   | 'database'
   | 'audit'
@@ -81,6 +83,7 @@ const SECTION_TO_PATH: Record<AdminSection, string> = {
   rbac: '/admin/roles',
   patients: '/admin/patients',
   doctors: '/admin/doctors',
+  clinic_staff: '/admin/clinic-staff',
   asha_workers: '/admin/asha-workers',
   staff: '/admin/staff',
   verification: '/admin/verification',
@@ -89,6 +92,7 @@ const SECTION_TO_PATH: Record<AdminSection, string> = {
   ai: '/admin/ai-services',
   voice: '/admin/voice',
   system_health: '/admin/system-health',
+  pwa: '/admin/pwa',
   otp_security: '/admin/otp-security',
   database: '/admin/database',
   audit: '/admin/audit-logs',
@@ -107,6 +111,7 @@ const PATH_TO_SECTION: Record<string, AdminSection> = {
   '/admin/roles': 'rbac',
   '/admin/patients': 'patients',
   '/admin/doctors': 'doctors',
+  '/admin/clinic-staff': 'clinic_staff',
   '/admin/asha-workers': 'asha_workers',
   '/admin/staff': 'staff',
   '/admin/verification': 'verification',
@@ -115,6 +120,7 @@ const PATH_TO_SECTION: Record<string, AdminSection> = {
   '/admin/ai-services': 'ai',
   '/admin/voice': 'voice',
   '/admin/system-health': 'system_health',
+  '/admin/pwa': 'pwa',
   '/admin/otp-security': 'otp_security',
   '/admin/database': 'database',
   '/admin/audit-logs': 'audit',
@@ -145,6 +151,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'users', label: 'User Management', icon: Users, perm: 'users:read' },
       { id: 'patients', label: 'Patient Directory', icon: UserCheck, perm: 'patients:read_masked' },
       { id: 'doctors', label: 'Doctor Directory', icon: Stethoscope, perm: 'professionals:verify' },
+      { id: 'clinic_staff', label: 'Clinic Staff', icon: Users, perm: 'professionals:verify' },
       { id: 'asha_workers', label: 'ASHA Worker Directory', icon: UserCheck, perm: 'professionals:verify' },
       { id: 'staff', label: 'Administrative Staff', icon: ShieldCheck, perm: 'users:read' },
       { id: 'rbac', label: 'Roles & Permissions', icon: KeyRound, perm: 'roles:manage' },
@@ -159,6 +166,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'ai', label: 'AI Services', icon: Bot, perm: 'ai:configure' },
       { id: 'voice', label: 'Gemini Live Monitoring', icon: Mic, perm: 'voice:configure' },
       { id: 'system_health', label: 'System Health', icon: Activity, perm: 'analytics:read' },
+      { id: 'pwa', label: 'Website & PWA', icon: Smartphone, perm: 'analytics:read' },
       { id: 'otp_security', label: 'Security Center', icon: Smartphone, perm: 'security:read' },
       { id: 'mfa_self', label: 'My Account', icon: Lock },
     ],
@@ -521,6 +529,13 @@ export const AdminPortalPage: React.FC = () => {
               subtitle="Review registered doctors, verify medical licenses, and approve or suspend accounts."
             />
           )}
+          {section === 'clinic_staff' && (
+            <AdminProfessionalsModule
+              roleFilter="clinic_staff"
+              heading="Clinic Staff Management"
+              subtitle="Manage clinic staff associations, departments, designations, and verification status."
+            />
+          )}
           {section === 'asha_workers' && (
             <AdminProfessionalsModule
               roleFilter="healthcare_worker"
@@ -539,7 +554,8 @@ export const AdminPortalPage: React.FC = () => {
           {section === 'auth_monitoring' && <AdminUserActivityModule initialTab="auth" />}
           {section === 'ai' && <AdminAiControlModule />}
           {section === 'voice' && <AdminVoiceModule />}
-          {section === 'system_health' && <AdminSystemHealthModule />}
+          {section === 'system_health' && <AdminSystemHealthModule initialFocus="health" />}
+          {section === 'pwa' && <AdminSystemHealthModule initialFocus="pwa" />}
           {section === 'otp_security' && <AdminOtpSecurityModule />}
           {section === 'database' && <AdminDatabaseBackupModule />}
           {section === 'content' && <AdminContentModule />}

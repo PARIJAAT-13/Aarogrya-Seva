@@ -10,6 +10,7 @@ class UserRole(str, enum.Enum):
     OPERATIONS_ADMIN = "operations_admin"
     CLINICAL_REVIEWER = "clinical_reviewer"
     HEALTHCARE_PROFESSIONAL = "healthcare_professional"
+    CLINIC_STAFF = "clinic_staff"
     HEALTHCARE_WORKER = "healthcare_worker"
     USER_SUPPORT_ADMIN = "user_support_admin"
     CONTENT_MANAGER = "content_manager"
@@ -32,6 +33,7 @@ ADMIN_PORTAL_ROLES = {
 
 PROFESSIONAL_ROLES = {
     UserRole.HEALTHCARE_PROFESSIONAL.value,
+    UserRole.CLINIC_STAFF.value,
     UserRole.CLINICAL_REVIEWER.value,
 }
 

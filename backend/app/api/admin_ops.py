@@ -44,6 +44,7 @@ from app.models.user import User
 from app.models.voice import VoiceSession
 from app.models.worker import HealthcareWorkerProfile
 from app.services.audit_service import record_audit_event, verify_audit_chain
+from app.services.email_service import is_email_otp_configured, test_smtp_health
 from app.services.gemini_live_service import GeminiLiveService
 from app.services.mfa_service import encrypt_totp_secret
 from app.services.openai_service import OpenAIService
@@ -1119,7 +1120,8 @@ def admin_system_health(
 
     sms_provider = (getattr(settings, "SMS_PROVIDER", "disabled") or "disabled").strip().lower()
     sms_failed_24h = db.query(func.count(SmsDeliveryLog.id)).filter(SmsDeliveryLog.created_at >= day_ago, SmsDeliveryLog.status == "failed").scalar() or 0
-    email_configured = bool(getattr(settings, "SMTP_HOST", "") or getattr(settings, "RESEND_API_KEY", ""))
+    smtp_provider = (getattr(settings, "SMTP_PROVIDER", "disabled") or "disabled").strip().lower()
+    email_configured = is_email_otp_configured()
 
     recent_ai_errors = (
         db.query(AiUsageEvent)
@@ -1168,6 +1170,7 @@ def admin_system_health(
         "otp_email": {
             "sms_provider": sms_provider,
             "sms_configured": sms_provider not in ("", "disabled"),
+            "smtp_provider": smtp_provider,
             "email_configured": email_configured,
             "sms_failures_24h": int(sms_failed_24h),
         },
@@ -1176,3 +1179,39 @@ def admin_system_health(
             for e in recent_ai_errors
         ],
     }
+
+
+class SmtpTestRequest(BaseModel):
+    test_recipient: Optional[str] = Field(None, max_length=255)
+
+
+@router.get("/smtp/health")
+def admin_smtp_health(
+    current_user: User = Depends(RequirePermission("security:read")),
+):
+    return test_smtp_health()
+
+
+@router.post("/smtp/test")
+def admin_smtp_test_delivery(
+    payload: SmtpTestRequest,
+    request: Request,
+    current_user: User = Depends(RequirePermission("system:configure")),
+    db: Session = Depends(get_db),
+):
+    recipient = (payload.test_recipient or current_user.email).strip()
+    res = test_smtp_health(test_recipient=recipient)
+    record_audit_event(
+        db,
+        actor_user_id=current_user.id,
+        actor_role=current_user.role,
+        action="SMTP_HEALTH_TESTED",
+        category="system",
+        resource_type="smtp",
+        resource_id="config",
+        outcome="success" if res.get("test_email_sent") else "error",
+        details=f"SMTP test recipient={recipient}, authenticated={res.get('authenticated')}, sent={res.get('test_email_sent')}",
+        ip_address=request.client.host if request.client else None,
+        request_id=getattr(request.state, "request_id", None),
+    )
+    return res

@@ -31,6 +31,7 @@ ROLE_CATALOG: List[Dict[str, str]] = [
     {"name": "operations_admin", "display_name": "Operations Admin", "description": "Service monitoring, facility directories, notifications, and support operations."},
     {"name": "clinical_reviewer", "display_name": "Clinical Reviewer", "description": "Reviews clinical knowledge content, AI safety prompts, and assigned patient reviews."},
     {"name": "healthcare_professional", "display_name": "Healthcare Professional", "description": "Doctors/clinicians managing consented patients, appointments, and consultations."},
+    {"name": "clinic_staff", "display_name": "Clinic Staff", "description": "Clinic coordinators and reception/nursing staff assisting authorized clinic workflows."},
     {"name": "healthcare_worker", "display_name": "Healthcare Worker (ASHA)", "description": "Community health workers assisting consented patients, field visits, and offline sync."},
     {"name": "user_support_admin", "display_name": "User Support Admin", "description": "Handles support tickets, masked account troubleshooting, and user notifications."},
     {"name": "content_manager", "display_name": "Content Manager", "description": "Manages healthcare knowledge articles, translations, and local resource verification."},
@@ -87,6 +88,9 @@ DEFAULT_ROLE_PERMISSIONS: Dict[str, List[str]] = {
     ],
     "healthcare_professional": [
         "patients:read_assigned", "documents:read_assigned", "documents:write", "clinical:write",
+    ],
+    "clinic_staff": [
+        "patients:read_assigned", "documents:read_assigned", "documents:write",
     ],
     "healthcare_worker": [
         "patients:read_assigned", "documents:read_assigned", "documents:write", "clinical:write",

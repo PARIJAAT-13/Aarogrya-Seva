@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../../services/api';
-import { AlertCircle, CheckCircle2, Loader2, Search, ShieldOff, UserCheck, Users, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2, Search, ShieldOff, UserCheck, UserPlus, Users, X } from 'lucide-react';
 
 const ALL_ROLES = [
   'patient',
   'healthcare_worker',
+  'clinic_staff',
   'healthcare_professional',
   'clinical_reviewer',
   'content_manager',
@@ -27,6 +28,19 @@ export const AdminUsersModule: React.FC = () => {
   const [feedback, setFeedback] = useState('');
   const [selectedUser, setSelectedUser] = useState<any | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+
+  // Create user & invite state
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [newFullName, setNewFullName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [newRole, setNewRole] = useState('patient');
+  const [newOrg, setNewOrg] = useState('');
+  const [newDept, setNewDept] = useState('');
+  const [newQual, setNewQual] = useState('');
+  const [newReason, setNewReason] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [inviteUrlFallback, setInviteUrlFallback] = useState<string | null>(null);
 
   const loadUsers = async (p = page) => {
     setLoading(true);
@@ -138,6 +152,42 @@ export const AdminUsersModule: React.FC = () => {
     }
   };
 
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setFeedback('');
+    setInviteUrlFallback(null);
+    setCreating(true);
+    try {
+      const res = await api.adminCreateUser({
+        full_name: newFullName.trim(),
+        email: newEmail.trim(),
+        phone_number: newPhone.trim() || undefined,
+        role: newRole,
+        clinic_or_organization: newOrg.trim() || undefined,
+        department_or_designation: newDept.trim() || undefined,
+        qualification: newQual.trim() || undefined,
+        send_invitation: true,
+        reason: newReason.trim(),
+      });
+      setFeedback(`Created ${res.email} (${res.role}). Email status: ${res.email_status}.`);
+      if (res.setup_url) setInviteUrlFallback(res.setup_url);
+      setNewFullName('');
+      setNewEmail('');
+      setNewPhone('');
+      setNewOrg('');
+      setNewDept('');
+      setNewQual('');
+      setNewReason('');
+      setShowCreateForm(false);
+      await loadUsers(1);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to create user.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
   const totalPages = Math.max(1, Math.ceil(total / 15));
 
   return (
@@ -151,7 +201,53 @@ export const AdminUsersModule: React.FC = () => {
               <p className="text-xs text-[#47524B]">Search, inspect profiles, assign roles with escalation protection, suspend accounts, or revoke sessions.</p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowCreateForm((v) => !v)}
+            className="min-h-10 px-3.5 py-2 rounded-xl bg-[#004526] hover:bg-[#1B5E3A] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            {showCreateForm ? 'Close Form' : 'Create User & Invite'}
+          </button>
         </div>
+
+        {showCreateForm && (
+          <form onSubmit={handleCreateUser} className="p-4 rounded-xl bg-[#F8FAF4] border border-[#C0C9BF] space-y-3">
+            <div className="font-semibold text-sm text-[#18201B]">Create Account &amp; Send Secure Setup Invitation (No Plaintext Passwords)</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <input type="text" required value={newFullName} onChange={(e) => setNewFullName(e.target.value)} placeholder="Full Name" className="min-h-10 px-3 bg-white border border-[#C0C9BF] rounded-xl" />
+              <input type="email" required value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="Email Address" className="min-h-10 px-3 bg-white border border-[#C0C9BF] rounded-xl" />
+              <input type="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="Mobile (optional)" className="min-h-10 px-3 bg-white border border-[#C0C9BF] rounded-xl" />
+              <select value={newRole} onChange={(e) => setNewRole(e.target.value)} className="min-h-10 px-3 bg-white border border-[#C0C9BF] rounded-xl">
+                <option value="patient">Patient</option>
+                <option value="healthcare_professional">Doctor</option>
+                <option value="clinic_staff">Clinic Staff</option>
+                <option value="healthcare_worker">ASHA Worker</option>
+                <option value="platform_admin">Platform Admin</option>
+                <option value="operations_admin">Operations Admin</option>
+                <option value="clinical_reviewer">Clinical Reviewer</option>
+                <option value="user_support_admin">User Support Admin</option>
+                <option value="content_manager">Content Manager</option>
+                <option value="security_auditor">Security Auditor</option>
+              </select>
+              <input type="text" value={newOrg} onChange={(e) => setNewOrg(e.target.value)} placeholder="Clinic / Organization (optional)" className="min-h-10 px-3 bg-white border border-[#C0C9BF] rounded-xl" />
+              <input type="text" value={newDept} onChange={(e) => setNewDept(e.target.value)} placeholder="Department / Designation" className="min-h-10 px-3 bg-white border border-[#C0C9BF] rounded-xl" />
+              <input type="text" value={newQual} onChange={(e) => setNewQual(e.target.value)} placeholder="Qualification (if clinical)" className="min-h-10 px-3 bg-white border border-[#C0C9BF] rounded-xl" />
+              <input type="text" required minLength={5} value={newReason} onChange={(e) => setNewReason(e.target.value)} placeholder="Audit reason (min 5 chars)" className="min-h-10 px-3 bg-white border border-[#C0C9BF] rounded-xl" />
+            </div>
+            <button type="submit" disabled={creating} className="min-h-10 px-4 rounded-xl bg-[#004526] hover:bg-[#1B5E3A] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+              {creating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Create Account &amp; Generate Setup Link
+            </button>
+          </form>
+        )}
+
+        {inviteUrlFallback && (
+          <div className="p-3 rounded-xl bg-[#FFEDE6] border border-[#FDAB84] text-xs text-[#542105] space-y-1">
+            <div className="font-bold">SMTP is disabled — share this single-use setup link securely with the user:</div>
+            <code className="block break-all p-2 rounded bg-white border border-[#C0C9BF] text-[#18201B]">{inviteUrlFallback}</code>
+          </div>
+        )}
 
         {/* Filter bar */}
         <form

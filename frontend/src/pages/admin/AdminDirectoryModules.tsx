@@ -263,7 +263,7 @@ export const AdminPatientsModule: React.FC = () => {
 };
 
 export const AdminProfessionalsModule: React.FC<{
-  roleFilter?: 'healthcare_professional' | 'healthcare_worker';
+  roleFilter?: 'healthcare_professional' | 'clinic_staff' | 'healthcare_worker';
   heading?: string;
   subtitle?: string;
 }> = ({

@@ -64,10 +64,19 @@ class Settings(BaseSettings):
     SMTP_PROVIDER: str = "disabled"  # disabled | dev_mock | smtp
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
     SMTP_USER: str = ""
     SMTP_PASSWORD: str = ""
     SMTP_FROM_EMAIL: str = ""
+    SMTP_FROM_NAME: str = "AarogyaSeva"
     SMTP_USE_TLS: bool = True
+    SMTP_USE_SSL: bool = False
+    FRONTEND_BASE_URL: str = "https://aarogyaseva.pages.dev"
+
+    # Optional Web Push (VAPID)
+    VAPID_PUBLIC_KEY: str = ""
+    VAPID_PRIVATE_KEY: str = ""
+    VAPID_SUBJECT: str = "mailto:support@aarogyaseva.org"
 
     # CORS
     CORS_ORIGINS: List[str] = [

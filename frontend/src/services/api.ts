@@ -497,6 +497,26 @@ export const api = {
     request<any>(`/v1/admin/users/${userId}/role`, { method: 'PATCH', body: JSON.stringify(data) }),
   adminRevokeUserSessions: (userId: number) =>
     request<any>(`/v1/admin/users/${userId}/sessions/revoke`, { method: 'POST' }),
+  adminCreateUser: (data: {
+    full_name: string;
+    email: string;
+    phone_number?: string;
+    role: string;
+    clinic_or_organization?: string;
+    department_or_designation?: string;
+    qualification?: string;
+    license_number?: string;
+    send_invitation?: boolean;
+    reason: string;
+  }) => request<any>('/v1/admin/users/create', { method: 'POST', body: JSON.stringify(data) }),
+  adminSmtpHealth: () => request<any>('/v1/admin/smtp/health'),
+  adminTestSmtp: (testRecipient?: string) =>
+    request<any>('/v1/admin/smtp/test', {
+      method: 'POST',
+      body: JSON.stringify({ test_recipient: testRecipient || null }),
+    }),
+  acceptInvitation: (data: { token: string; new_password: string }) =>
+    request<any>('/auth/invitation/accept', { method: 'POST', body: JSON.stringify(data) }),
   adminDeleteUser: (userId: number, reason: string) =>
     request<any>(`/v1/admin/users/${userId}?reason=${encodeURIComponent(reason)}`, { method: 'DELETE' }),
   adminUserActivity: (params: {

@@ -21,7 +21,9 @@ import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { UsersManagementPage } from './pages/UsersManagementPage';
 import { LoginPage } from './pages/LoginPage';
+import { AcceptInvitationPage } from './pages/AcceptInvitationPage';
 import { AccessDeniedPage } from './pages/AccessDeniedPage';
+import { PwaControls } from './components/PwaControls';
 
 // Core Health Assistant Pages
 import { AIAssistantOverviewPage } from './pages/ai/AIAssistantOverviewPage';
@@ -540,6 +542,7 @@ const PortalRouter: React.FC = () => {
     return (
       <Routes>
         <Route path="/admin/login" element={<Navigate to="/login" replace />} />
+        <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
@@ -592,6 +595,7 @@ export function App() {
     <BrowserRouter>
       <AuthProvider>
         <PortalRouter />
+        <PwaControls />
       </AuthProvider>
     </BrowserRouter>
   );

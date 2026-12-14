@@ -245,19 +245,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const login = async (identifier: string, password: string, rememberMe = false) => {
-    setIsLoading(true);
-    try {
-      const clean = identifier.trim();
-      const res = await api.login({
-        identifier: clean,
-        email: clean.includes('@') ? clean.toLowerCase() : undefined,
-        password,
-        remember_me: rememberMe,
-      });
-      await completeAuthSession(res);
-    } finally {
-      setIsLoading(false);
-    }
+    const clean = identifier.trim();
+    const res = await api.login({
+      identifier: clean,
+      email: clean.includes('@') ? clean.toLowerCase() : undefined,
+      password,
+      remember_me: rememberMe,
+    });
+    await completeAuthSession(res);
   };
 
   const demoLogin = async (role: UserRole | 'asha_worker') => {
@@ -273,23 +268,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const registerPatient = async (data: any) => {
-    setIsLoading(true);
-    try {
-      const res = await api.registerPatient(data);
-      await completeAuthSession(res);
-    } finally {
-      setIsLoading(false);
-    }
+    const res = await api.registerPatient(data);
+    await completeAuthSession(res);
   };
 
   const registerWorker = async (data: any) => {
-    setIsLoading(true);
-    try {
-      const res = await api.registerWorker(data);
-      await completeAuthSession(res);
-    } finally {
-      setIsLoading(false);
-    }
+    const res = await api.registerWorker(data);
+    await completeAuthSession(res);
   };
 
   const setLanguage = async (lang: string) => {

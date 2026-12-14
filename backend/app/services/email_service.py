@@ -1,16 +1,21 @@
 """
-AarogyaSeva SMTP Email & Responsive HTML Template Service.
-Supports SMTP_TLS (STARTTLS), SMTP_SSL, and dev_mock (tests only).
-Never logs OTP codes, invitation tokens, or SMTP credentials.
+AarogyaSeva Transactional Email Service & Provider Abstraction.
+Supports:
+- Resend HTTPS API (`EMAIL_PROVIDER=resend` over port 443 — works on Railway free/hobby tiers)
+- Optional SMTP (`EMAIL_PROVIDER=smtp` or `SMTP_PROVIDER=smtp` where outbound SMTP is permitted)
+- Dev Mock (`dev_mock` for automated testing only, strictly blocked when ENVIRONMENT=production)
+Never logs OTP codes, invitation tokens, message bodies, or provider API keys.
 """
 
 import html
 import logging
 import os
 import smtplib
+from abc import ABC, abstractmethod
 from email.message import EmailMessage
 from typing import Any, Dict, List, Optional
 
+import httpx
 from fastapi import HTTPException, status
 
 from app.core.config import settings
@@ -28,9 +33,13 @@ def get_mock_email_outbox() -> List[Dict[str, str]]:
 
 
 def _get_smtp_config() -> Dict[str, Any]:
-    provider = (getattr(settings, "SMTP_PROVIDER", "disabled") or "disabled").strip().lower()
+    explicit_email_provider = (getattr(settings, "EMAIL_PROVIDER", "") or "").strip().lower()
+    smtp_provider = (getattr(settings, "SMTP_PROVIDER", "disabled") or "disabled").strip().lower()
+    provider = explicit_email_provider or smtp_provider
+
     from_email = (
-        getattr(settings, "SMTP_FROM_EMAIL", "").strip()
+        getattr(settings, "EMAIL_FROM", "").strip()
+        or getattr(settings, "SMTP_FROM_EMAIL", "").strip()
         or os.environ.get("SMTP_FROM", "").strip()
     )
     username = (
@@ -43,27 +52,27 @@ def _get_smtp_config() -> Dict[str, Any]:
         or os.environ.get("SMTP_password", "").strip()
     )
     from_email = from_email or username
-    from_name = getattr(settings, "SMTP_FROM_NAME", "AarogyaSeva").strip() or "AarogyaSeva"
+    from_name = (
+        getattr(settings, "EMAIL_FROM_NAME", "").strip()
+        or getattr(settings, "SMTP_FROM_NAME", "").strip()
+        or "AarogyaSeva"
+    )
+    reply_to = getattr(settings, "EMAIL_REPLY_TO", "").strip()
+    resend_api_key = getattr(settings, "RESEND_API_KEY", "").strip()
+
     return {
         "provider": provider,
+        "resend_api_key": resend_api_key,
         "host": getattr(settings, "SMTP_HOST", "").strip(),
         "port": int(getattr(settings, "SMTP_PORT", 587) or 587),
         "username": username,
         "password": password,
         "from_email": from_email,
         "from_name": from_name,
+        "reply_to": reply_to,
         "use_tls": bool(getattr(settings, "SMTP_USE_TLS", True)),
         "use_ssl": bool(getattr(settings, "SMTP_USE_SSL", False)),
     }
-
-
-def is_email_otp_configured() -> bool:
-    cfg = _get_smtp_config()
-    if cfg["provider"] == "dev_mock":
-        return True
-    if cfg["provider"] == "smtp":
-        return bool(cfg["host"] and cfg["username"] and cfg["password"])
-    return False
 
 
 def _wrap_html_layout(title: str, preheader: str, body_html: str) -> str:
@@ -188,31 +197,286 @@ def render_email_template(template_name: str, context: Dict[str, Any]) -> Dict[s
     }
 
 
+class EmailProvider(ABC):
+    provider_name: str
+
+    @abstractmethod
+    def is_configured(self) -> bool:
+        ...
+
+    @abstractmethod
+    def send_email(self, to_email: str, subject: str, html_body: str, text_body: str) -> str:
+        ...
+
+    @abstractmethod
+    def health_check(self, test_recipient: Optional[str] = None) -> Dict[str, Any]:
+        ...
+
+    def send_otp(self, to_email: str, otp_code: str, purpose: str) -> str:
+        tpl = "password_reset_otp" if "recover" in (purpose or "").lower() else "email_verification_otp"
+        mins = max(1, int(getattr(settings, "OTP_EXPIRY_SECONDS", 300)) // 60)
+        rendered = render_email_template(tpl, {"otp_code": otp_code, "expiry_minutes": mins, "purpose": purpose})
+        return self.send_email(to_email, rendered["subject"], rendered["html"], rendered["text"])
+
+    def send_password_reset(self, to_email: str, otp_code: str) -> str:
+        return self.send_otp(to_email, otp_code, "recover_email")
+
+    def send_invitation(self, to_email: str, full_name: str, role: str, setup_url: str, facility: str = "AarogyaSeva") -> str:
+        tpl = "clinic_staff_created" if role == "clinic_staff" else ("admin_invitation" if "admin" in role else "account_created")
+        rendered = render_email_template(tpl, {"full_name": full_name, "role": role, "setup_url": setup_url, "facility": facility})
+        return self.send_email(to_email, rendered["subject"], rendered["html"], rendered["text"])
+
+    def send_notification(self, to_email: str, template_name: str, context: Dict[str, Any]) -> str:
+        rendered = render_email_template(template_name, context)
+        return self.send_email(to_email, rendered["subject"], rendered["html"], rendered["text"])
+
+
+class DisabledEmailProvider(EmailProvider):
+    provider_name = "disabled"
+
+    def is_configured(self) -> bool:
+        return False
+
+    def send_email(self, to_email: str, subject: str, html_body: str, text_body: str) -> str:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery is not configured on this server. Configure Resend HTTPS API or SMTP.",
+        )
+
+    def health_check(self, test_recipient: Optional[str] = None) -> Dict[str, Any]:
+        return {
+            "provider": "disabled",
+            "transport": "none",
+            "configured": False,
+            "smtp_connected": False,
+            "authenticated": False,
+            "test_email_sent": False,
+            "error": "Email provider is disabled.",
+        }
+
+
+class DevMockEmailProvider(EmailProvider):
+    provider_name = "dev_mock"
+
+    def is_configured(self) -> bool:
+        return (settings.ENVIRONMENT or "").strip().lower() != "production"
+
+    def send_email(self, to_email: str, subject: str, html_body: str, text_body: str) -> str:
+        if (settings.ENVIRONMENT or "").strip().lower() == "production":
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Mock email provider cannot be used in production.")
+        _DEV_MOCK_OUTBOX.append({"to_email": to_email, "subject": subject, "text": text_body})
+        return "mock_sent"
+
+    def health_check(self, test_recipient: Optional[str] = None) -> Dict[str, Any]:
+        return {
+            "provider": "dev_mock",
+            "transport": "memory",
+            "configured": self.is_configured(),
+            "smtp_connected": True,
+            "authenticated": True,
+            "test_email_sent": False,
+            "error": None,
+        }
+
+
+class ResendEmailProvider(EmailProvider):
+    provider_name = "resend"
+
+    def __init__(self, cfg: Dict[str, Any]):
+        self.cfg = cfg
+
+    def is_configured(self) -> bool:
+        return bool(self.cfg["resend_api_key"] and self.cfg["from_email"])
+
+    def send_email(self, to_email: str, subject: str, html_body: str, text_body: str) -> str:
+        if not self.is_configured():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Resend email delivery is incomplete (missing RESEND_API_KEY or EMAIL_FROM).",
+            )
+        payload: Dict[str, Any] = {
+            "from": f"{self.cfg['from_name']} <{self.cfg['from_email']}>",
+            "to": [to_email],
+            "subject": subject,
+            "html": html_body,
+            "text": text_body,
+        }
+        if self.cfg.get("reply_to"):
+            payload["reply_to"] = self.cfg["reply_to"]
+
+        try:
+            resp = httpx.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {self.cfg['resend_api_key']}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=12.0,
+            )
+            if resp.status_code >= 400:
+                email_logger.warning("Resend HTTP error status=%s", resp.status_code)
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=f"Transactional email provider rejected request (HTTP {resp.status_code}).",
+                )
+            email_logger.info("Sent email via Resend HTTPS API")
+            return "resend_sent"
+        except HTTPException:
+            raise
+        except Exception as exc:
+            email_logger.warning("Resend request failed (%s)", type(exc).__name__)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Email delivery failed ({type(exc).__name__}).",
+            ) from exc
+
+    def health_check(self, test_recipient: Optional[str] = None) -> Dict[str, Any]:
+        result: Dict[str, Any] = {
+            "provider": "resend",
+            "transport": "https_443",
+            "configured": self.is_configured(),
+            "from_email": self.cfg["from_email"] or None,
+            "smtp_connected": False,
+            "authenticated": False,
+            "test_email_sent": False,
+            "error": None,
+        }
+        if not self.is_configured():
+            result["error"] = "Missing RESEND_API_KEY or EMAIL_FROM."
+            return result
+        try:
+            if test_recipient:
+                rendered = render_email_template("security_notification", {"event_summary": "Resend HTTPS health verification test"})
+                self.send_email(test_recipient, "AarogyaSeva Email Health Check", rendered["html"], rendered["text"])
+                result["smtp_connected"] = True
+                result["authenticated"] = True
+                result["test_email_sent"] = True
+            else:
+                r = httpx.get(
+                    "https://api.resend.com/domains",
+                    headers={"Authorization": f"Bearer {self.cfg['resend_api_key']}"},
+                    timeout=10.0,
+                )
+                result["smtp_connected"] = r.status_code < 500
+                result["authenticated"] = r.status_code == 200
+                if r.status_code != 200:
+                    result["error"] = f"HTTP {r.status_code}"
+        except Exception as exc:
+            result["error"] = type(exc).__name__
+        return result
+
+
+class SmtpEmailProvider(EmailProvider):
+    provider_name = "smtp"
+
+    def __init__(self, cfg: Dict[str, Any]):
+        self.cfg = cfg
+
+    def is_configured(self) -> bool:
+        return bool(self.cfg["host"] and self.cfg["username"] and self.cfg["password"])
+
+    def send_email(self, to_email: str, subject: str, html_body: str, text_body: str) -> str:
+        if not self.is_configured():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="SMTP credentials are incomplete on the server.",
+            )
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = f"{self.cfg['from_name']} <{self.cfg['from_email']}>"
+        msg["To"] = to_email
+        msg.set_content(text_body)
+        msg.add_alternative(html_body, subtype="html")
+        try:
+            if self.cfg["use_ssl"]:
+                with smtplib.SMTP_SSL(self.cfg["host"], self.cfg["port"], timeout=12) as server:
+                    server.login(self.cfg["username"], self.cfg["password"])
+                    server.send_message(msg)
+            else:
+                with smtplib.SMTP(self.cfg["host"], self.cfg["port"], timeout=12) as server:
+                    if self.cfg["use_tls"]:
+                        server.starttls()
+                    server.login(self.cfg["username"], self.cfg["password"])
+                    server.send_message(msg)
+            email_logger.info("Sent email via SMTP")
+            return "smtp_sent"
+        except Exception as exc:
+            email_logger.warning("SMTP delivery failed (%s)", type(exc).__name__)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Email delivery failed ({type(exc).__name__}).",
+            ) from exc
+
+    def health_check(self, test_recipient: Optional[str] = None) -> Dict[str, Any]:
+        result: Dict[str, Any] = {
+            "provider": "smtp",
+            "transport": "smtp_tls" if self.cfg["use_tls"] else ("smtp_ssl" if self.cfg["use_ssl"] else "smtp"),
+            "configured": self.is_configured(),
+            "host": self.cfg["host"] or None,
+            "port": self.cfg["port"],
+            "use_tls": self.cfg["use_tls"],
+            "use_ssl": self.cfg["use_ssl"],
+            "from_email": self.cfg["from_email"] or None,
+            "smtp_connected": False,
+            "authenticated": False,
+            "test_email_sent": False,
+            "error": None,
+        }
+        if not self.is_configured():
+            result["error"] = "Missing SMTP_HOST, SMTP_USERNAME, or SMTP_PASSWORD."
+            return result
+        try:
+            cls = smtplib.SMTP_SSL if self.cfg["use_ssl"] else smtplib.SMTP
+            with cls(self.cfg["host"], self.cfg["port"], timeout=10) as server:
+                result["smtp_connected"] = True
+                if not self.cfg["use_ssl"] and self.cfg["use_tls"]:
+                    server.starttls()
+                server.login(self.cfg["username"], self.cfg["password"])
+                result["authenticated"] = True
+                if test_recipient:
+                    rendered = render_email_template("security_notification", {"event_summary": "SMTP health verification test"})
+                    msg = EmailMessage()
+                    msg["Subject"] = "AarogyaSeva SMTP Health Check"
+                    msg["From"] = f"{self.cfg['from_name']} <{self.cfg['from_email']}>"
+                    msg["To"] = test_recipient
+                    msg.set_content(rendered["text"])
+                    msg.add_alternative(rendered["html"], subtype="html")
+                    server.send_message(msg)
+                    result["test_email_sent"] = True
+        except Exception as exc:
+            result["error"] = type(exc).__name__
+        return result
+
+
+def get_email_provider() -> EmailProvider:
+    cfg = _get_smtp_config()
+    p = cfg["provider"]
+    if p == "resend":
+        return ResendEmailProvider(cfg)
+    if p == "smtp":
+        return SmtpEmailProvider(cfg)
+    if p == "dev_mock":
+        return DevMockEmailProvider()
+    return DisabledEmailProvider()
+
+
+def is_email_otp_configured() -> bool:
+    return get_email_provider().is_configured()
+
+
 def send_templated_email(
     to_email: str,
     template_name: str,
     context: Dict[str, Any],
     raise_on_disabled: bool = True,
 ) -> str:
-    cfg = _get_smtp_config()
-    provider = cfg["provider"]
-
-    if provider == "disabled":
+    provider = get_email_provider()
+    if provider.provider_name == "disabled":
         if raise_on_disabled:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Email delivery is not configured on this server (SMTP_PROVIDER=disabled).",
-            )
+            provider.send_email(to_email, "", "", "")
         return "disabled"
-
     rendered = render_email_template(template_name, context)
-
-    if provider == "dev_mock":
+    if provider.provider_name == "dev_mock":
         if (settings.ENVIRONMENT or "").strip().lower() == "production":
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Mock email provider cannot be used in production.",
-            )
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Mock email provider cannot be used in production.")
         _DEV_MOCK_OUTBOX.append({
             "to_email": to_email,
             "template": template_name,
@@ -222,42 +486,7 @@ def send_templated_email(
             "subject": rendered["subject"],
         })
         return "mock_sent"
-
-    if provider != "smtp":
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Unsupported SMTP provider.")
-
-    if not cfg["host"] or not cfg["username"] or not cfg["password"]:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="SMTP credentials are incomplete on the server.",
-        )
-
-    msg = EmailMessage()
-    msg["Subject"] = rendered["subject"]
-    msg["From"] = f"{cfg['from_name']} <{cfg['from_email']}>"
-    msg["To"] = to_email
-    msg.set_content(rendered["text"])
-    msg.add_alternative(rendered["html"], subtype="html")
-
-    try:
-        if cfg["use_ssl"]:
-            with smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=12) as server:
-                server.login(cfg["username"], cfg["password"])
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(cfg["host"], cfg["port"], timeout=12) as server:
-                if cfg["use_tls"]:
-                    server.starttls()
-                server.login(cfg["username"], cfg["password"])
-                server.send_message(msg)
-        email_logger.info("Sent templated email template=%s", template_name)
-        return "smtp_sent"
-    except Exception as exc:
-        email_logger.warning("SMTP delivery failed (%s)", type(exc).__name__)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Email delivery failed ({type(exc).__name__}).",
-        ) from exc
+    return provider.send_email(to_email, rendered["subject"], rendered["html"], rendered["text"])
 
 
 def send_otp_email(to_email: str, otp_code: str, purpose: str) -> str:
@@ -272,60 +501,4 @@ def send_otp_email(to_email: str, otp_code: str, purpose: str) -> str:
 
 
 def test_smtp_health(test_recipient: Optional[str] = None) -> Dict[str, Any]:
-    cfg = _get_smtp_config()
-    result: Dict[str, Any] = {
-        "provider": cfg["provider"],
-        "configured": is_email_otp_configured(),
-        "host": cfg["host"] or None,
-        "port": cfg["port"],
-        "use_tls": cfg["use_tls"],
-        "use_ssl": cfg["use_ssl"],
-        "from_email": cfg["from_email"] or None,
-        "smtp_connected": False,
-        "authenticated": False,
-        "test_email_sent": False,
-        "error": None,
-    }
-    if cfg["provider"] != "smtp":
-        result["error"] = "SMTP_PROVIDER is not set to 'smtp'."
-        return result
-    if not result["configured"]:
-        result["error"] = "Missing SMTP_HOST, SMTP_USERNAME, or SMTP_PASSWORD."
-        return result
-
-    try:
-        if cfg["use_ssl"]:
-            with smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=10) as server:
-                result["smtp_connected"] = True
-                server.login(cfg["username"], cfg["password"])
-                result["authenticated"] = True
-                if test_recipient:
-                    rendered = render_email_template("security_notification", {"event_summary": "SMTP health verification test"})
-                    msg = EmailMessage()
-                    msg["Subject"] = "AarogyaSeva SMTP Health Check"
-                    msg["From"] = f"{cfg['from_name']} <{cfg['from_email']}>"
-                    msg["To"] = test_recipient
-                    msg.set_content(rendered["text"])
-                    msg.add_alternative(rendered["html"], subtype="html")
-                    server.send_message(msg)
-                    result["test_email_sent"] = True
-        else:
-            with smtplib.SMTP(cfg["host"], cfg["port"], timeout=10) as server:
-                result["smtp_connected"] = True
-                if cfg["use_tls"]:
-                    server.starttls()
-                server.login(cfg["username"], cfg["password"])
-                result["authenticated"] = True
-                if test_recipient:
-                    rendered = render_email_template("security_notification", {"event_summary": "SMTP health verification test"})
-                    msg = EmailMessage()
-                    msg["Subject"] = "AarogyaSeva SMTP Health Check"
-                    msg["From"] = f"{cfg['from_name']} <{cfg['from_email']}>"
-                    msg["To"] = test_recipient
-                    msg.set_content(rendered["text"])
-                    msg.add_alternative(rendered["html"], subtype="html")
-                    server.send_message(msg)
-                    result["test_email_sent"] = True
-    except Exception as exc:
-        result["error"] = f"{type(exc).__name__}"
-    return result
+    return get_email_provider().health_check(test_recipient=test_recipient)

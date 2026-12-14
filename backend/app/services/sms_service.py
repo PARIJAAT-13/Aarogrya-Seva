@@ -41,6 +41,9 @@ class SmsProvider(ABC):
     def send_sms(self, phone_e164: str, otp_code: str, purpose: str) -> SmsDeliveryResult:
         """Dispatches OTP SMS and returns delivery result or raises HTTPException."""
 
+    def health_check(self) -> Dict[str, object]:
+        return {"provider": self.provider_name, "configured": self.provider_name != "disabled"}
+
 
 class DisabledSmsProvider(SmsProvider):
     provider_name = "disabled"

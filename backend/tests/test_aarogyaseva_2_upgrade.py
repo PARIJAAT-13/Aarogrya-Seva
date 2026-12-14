@@ -61,6 +61,22 @@ def test_html_email_templates_and_smtp_health_failure_handling():
         assert res["smtp_connected"] is False
 
 
+def test_resend_https_email_provider_abstraction():
+    from types import SimpleNamespace
+    from app.services.email_service import send_otp_email
+
+    with (
+        patch.object(settings, "EMAIL_PROVIDER", "resend"),
+        patch.object(settings, "RESEND_API_KEY", "re_test_key_123"),
+        patch.object(settings, "EMAIL_FROM", "noreply@aarogyaseva.org"),
+        patch("app.services.email_service.httpx.post", return_value=SimpleNamespace(status_code=200)) as mock_post,
+    ):
+        status_res = send_otp_email("patient@example.com", "123456", "recover_email")
+        assert status_res == "resend_sent"
+        assert mock_post.called
+        assert mock_post.call_args.args[0] == "https://api.resend.com/emails"
+
+
 def test_email_otp_password_recovery_and_user_invitation_workflow():
     _, pat_email = _create_user(UserRole.PATIENT.value)
     _, sup_email = _create_user(UserRole.SUPER_ADMIN.value)

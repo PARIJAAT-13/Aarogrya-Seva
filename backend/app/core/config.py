@@ -60,7 +60,12 @@ class Settings(BaseSettings):
     ENFORCE_ADMIN_MFA: bool = False
     REFRESH_TOKEN_EXPIRE_DAYS: int = 14
 
-    # Phase 3 (Zero-Cost): Email OTP via Free SMTP (e.g. Gmail App Password / Brevo Free)
+    # Phase 3 & Milestone 4 (Zero-Cost): HTTPS Transactional Email (Resend) + Optional SMTP
+    EMAIL_PROVIDER: str = ""  # resend | smtp | dev_mock | disabled (falls back to SMTP_PROVIDER)
+    RESEND_API_KEY: str = ""
+    EMAIL_FROM: str = ""
+    EMAIL_FROM_NAME: str = "AarogyaSeva"
+    EMAIL_REPLY_TO: str = ""
     SMTP_PROVIDER: str = "disabled"  # disabled | dev_mock | smtp
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587

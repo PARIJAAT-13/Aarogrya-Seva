@@ -349,11 +349,16 @@ def register_healthcare_worker(payload: WorkerRegisterRequest, request: Request,
 @router.get("/methods")
 def get_auth_methods():
     sms_provider = (getattr(settings, "SMS_PROVIDER", "disabled") or "disabled").strip().lower()
+    sms_configured = (
+        (sms_provider == "twilio" and bool(getattr(settings, "TWILIO_ACCOUNT_SID", "") and getattr(settings, "TWILIO_AUTH_TOKEN", "") and getattr(settings, "TWILIO_FROM_NUMBER", "")))
+        or (sms_provider == "msg91" and bool(getattr(settings, "MSG91_AUTH_KEY", "") and getattr(settings, "MSG91_TEMPLATE_ID", "")))
+        or (sms_provider == "dev_mock" and (settings.ENVIRONMENT or "").strip().lower() != "production")
+    )
     return {
         "email_password": True,
         "email_otp_enabled": is_email_otp_configured(),
-        "sms_otp_enabled": sms_provider != "disabled",
-        "sms_provider": sms_provider,
+        "sms_otp_enabled": sms_configured,
+        "sms_provider": sms_provider if sms_configured else "disabled",
         "mfa_supported": True,
         "demo_shortcuts_enabled": bool(getattr(settings, "ENABLE_DEMO_SHORTCUTS", False))
         and (settings.ENVIRONMENT or "").strip().lower() != "production",

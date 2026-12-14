@@ -6,6 +6,7 @@ Never logs OTP codes, invitation tokens, or SMTP credentials.
 
 import html
 import logging
+import os
 import smtplib
 from email.message import EmailMessage
 from typing import Any, Dict, List, Optional
@@ -28,18 +29,27 @@ def get_mock_email_outbox() -> List[Dict[str, str]]:
 
 def _get_smtp_config() -> Dict[str, Any]:
     provider = (getattr(settings, "SMTP_PROVIDER", "disabled") or "disabled").strip().lower()
+    from_email = (
+        getattr(settings, "SMTP_FROM_EMAIL", "").strip()
+        or os.environ.get("SMTP_FROM", "").strip()
+    )
     username = (
         getattr(settings, "SMTP_USERNAME", "").strip()
         or getattr(settings, "SMTP_USER", "").strip()
+        or from_email
     )
-    from_email = getattr(settings, "SMTP_FROM_EMAIL", "").strip() or username
+    password = (
+        getattr(settings, "SMTP_PASSWORD", "").strip()
+        or os.environ.get("SMTP_password", "").strip()
+    )
+    from_email = from_email or username
     from_name = getattr(settings, "SMTP_FROM_NAME", "AarogyaSeva").strip() or "AarogyaSeva"
     return {
         "provider": provider,
         "host": getattr(settings, "SMTP_HOST", "").strip(),
         "port": int(getattr(settings, "SMTP_PORT", 587) or 587),
         "username": username,
-        "password": getattr(settings, "SMTP_PASSWORD", "").strip(),
+        "password": password,
         "from_email": from_email,
         "from_name": from_name,
         "use_tls": bool(getattr(settings, "SMTP_USE_TLS", True)),

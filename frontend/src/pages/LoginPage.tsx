@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -37,7 +37,17 @@ export const LoginPage: React.FC = () => {
   const [recEmail, setRecEmail] = useState('');
   const [recOtpCode, setRecOtpCode] = useState('');
   const [recNewPassword, setRecNewPassword] = useState('');
+  const [recConfirmPassword, setRecConfirmPassword] = useState('');
+  const [recCooldown, setRecCooldown] = useState(0);
   const [recStep, setRecStep] = useState<'request' | 'confirm'>('request');
+
+  useEffect(() => {
+    if (recCooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setRecCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [recCooldown]);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -77,8 +87,8 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleRecoverRequest = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleRecoverRequest = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
     setIsLoading(true);
@@ -87,7 +97,8 @@ export const LoginPage: React.FC = () => {
         email: recEmail.trim(),
         purpose: 'recover_email',
       });
-      setInfoMsg(res?.message || 'If this email is registered, a 6-digit recovery code has been sent.');
+      setInfoMsg(res?.message || 'If this email is registered, a 6-digit recovery code has been sent (valid for 5 minutes).');
+      setRecCooldown(res?.resend_cooldown_seconds || 60);
       setRecStep('confirm');
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to start password recovery.');
@@ -100,6 +111,10 @@ export const LoginPage: React.FC = () => {
     e.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
+    if (recNewPassword !== recConfirmPassword) {
+      setErrorMsg('Passwords do not match.');
+      return;
+    }
     setIsLoading(true);
     try {
       const res = await api.recoverAccountByEmail({
@@ -112,6 +127,7 @@ export const LoginPage: React.FC = () => {
       setRecStep('request');
       setRecOtpCode('');
       setRecNewPassword('');
+      setRecConfirmPassword('');
     } catch (err: any) {
       setErrorMsg(err?.message || 'Could not reset password.');
     } finally {
@@ -256,18 +272,31 @@ export const LoginPage: React.FC = () => {
               ) : (
                 <div className="space-y-3">
                   <div>
-                    <label htmlFor="rec-otp" className="block text-sm font-semibold text-[#18201B] mb-1">
-                      6-Digit Email OTP
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="rec-otp" className="block text-sm font-semibold text-[#18201B]">
+                        6-Digit Email OTP
+                      </label>
+                      <button
+                        type="button"
+                        disabled={recCooldown > 0 || isLoading}
+                        onClick={() => handleRecoverRequest()}
+                        className="text-xs font-semibold text-[#004526] hover:underline disabled:text-[#47524B] disabled:no-underline cursor-pointer"
+                      >
+                        {recCooldown > 0 ? `Resend in ${recCooldown}s` : 'Resend code'}
+                      </button>
+                    </div>
                     <input
                       id="rec-otp"
                       type="text"
+                      inputMode="numeric"
+                      maxLength={6}
                       required
                       value={recOtpCode}
                       onChange={(e) => setRecOtpCode(e.target.value)}
                       placeholder="123456"
-                      className="w-full min-h-12 px-3.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+                      className="w-full min-h-12 px-3.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B] font-mono tracking-widest"
                     />
+                    <p className="text-[11px] text-[#47524B] mt-1">Code expires in 5 minutes.</p>
                   </div>
                   <div>
                     <label htmlFor="rec-pass" className="block text-sm font-semibold text-[#18201B] mb-1">
@@ -281,6 +310,21 @@ export const LoginPage: React.FC = () => {
                       value={recNewPassword}
                       onChange={(e) => setRecNewPassword(e.target.value)}
                       placeholder="Minimum 8 characters"
+                      className="w-full min-h-12 px-3.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="rec-confirm-pass" className="block text-sm font-semibold text-[#18201B] mb-1">
+                      Confirm New Password
+                    </label>
+                    <input
+                      id="rec-confirm-pass"
+                      type="password"
+                      required
+                      minLength={8}
+                      value={recConfirmPassword}
+                      onChange={(e) => setRecConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
                       className="w-full min-h-12 px-3.5 bg-[#F8FAF4] border border-[#C0C9BF] rounded-xl text-[#18201B]"
                     />
                   </div>

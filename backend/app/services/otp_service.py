@@ -307,8 +307,22 @@ def verify_otp_challenge(
             detail="Invalid verification code.",
         )
 
-    challenge.consumed_at = now
+    # Atomic single-use consumption to prevent concurrent OTP replay
+    updated_rows = (
+        db.query(OtpChallenge)
+        .filter(
+            OtpChallenge.id == challenge.id,
+            OtpChallenge.consumed_at.is_(None),
+            OtpChallenge.invalidated_at.is_(None),
+        )
+        .update({"consumed_at": now}, synchronize_session=False)
+    )
     db.commit()
+    if updated_rows != 1:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired verification code.",
+        )
     db.refresh(challenge)
     record_audit_event(
         db,

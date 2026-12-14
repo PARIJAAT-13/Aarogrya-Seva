@@ -32,6 +32,12 @@ def get_mock_email_outbox() -> List[Dict[str, str]]:
     return list(_DEV_MOCK_OUTBOX)
 
 
+def _format_from_header(from_name: str, from_email: str) -> str:
+    if "<" in from_email and ">" in from_email:
+        return from_email
+    return f"{from_name} <{from_email}>" if from_name else from_email
+
+
 def _get_smtp_config() -> Dict[str, Any]:
     explicit_email_provider = (getattr(settings, "EMAIL_PROVIDER", "") or "").strip().lower()
     smtp_provider = (getattr(settings, "SMTP_PROVIDER", "disabled") or "disabled").strip().lower()
@@ -295,7 +301,7 @@ class ResendEmailProvider(EmailProvider):
                 detail="Resend email delivery is incomplete (missing RESEND_API_KEY or EMAIL_FROM).",
             )
         payload: Dict[str, Any] = {
-            "from": f"{self.cfg['from_name']} <{self.cfg['from_email']}>",
+            "from": _format_from_header(self.cfg["from_name"], self.cfg["from_email"]),
             "to": [to_email],
             "subject": subject,
             "html": html_body,
@@ -381,7 +387,7 @@ class SmtpEmailProvider(EmailProvider):
             )
         msg = EmailMessage()
         msg["Subject"] = subject
-        msg["From"] = f"{self.cfg['from_name']} <{self.cfg['from_email']}>"
+        msg["From"] = _format_from_header(self.cfg["from_name"], self.cfg["from_email"])
         msg["To"] = to_email
         msg.set_content(text_body)
         msg.add_alternative(html_body, subtype="html")
@@ -435,7 +441,7 @@ class SmtpEmailProvider(EmailProvider):
                     rendered = render_email_template("security_notification", {"event_summary": "SMTP health verification test"})
                     msg = EmailMessage()
                     msg["Subject"] = "AarogyaSeva SMTP Health Check"
-                    msg["From"] = f"{self.cfg['from_name']} <{self.cfg['from_email']}>"
+                    msg["From"] = _format_from_header(self.cfg["from_name"], self.cfg["from_email"])
                     msg["To"] = test_recipient
                     msg.set_content(rendered["text"])
                     msg.add_alternative(rendered["html"], subtype="html")
